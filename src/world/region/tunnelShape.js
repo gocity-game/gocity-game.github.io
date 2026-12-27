@@ -123,8 +123,14 @@ export function prepareTunnels(roads, sample) {
   const holes = new Holes();
   if (!list.length) return { list, holes };
   joinEnds(list);
+  const bridges = new Set(); // 橋的兩頭：引道接在橋上的話要和橋一樣高
+  for (const r of roads) {
+    if (!r.bridge || !r.deck || isSunken(r)) continue;
+    const n = r.p.length;
+    bridges.add(spot(r.p[0], r.p[1])).add(spot(r.p[n - 2], r.p[n - 1]));
+  }
   for (const r of list) {
-    settleEnds(r, sample);
+    settleEnds(r, sample, bridges);
     const half = r.width / 2 + WALL_GAP;
     if (r.layer === CUT) {
       holes.addStrip(r.p, half, r.t0, r.t1);
@@ -144,14 +150,14 @@ export function prepareTunnels(roads, sample) {
 const SETTLE = 14; // 引道接到地面的那一頭，這麼長的一段慢慢貼到看得到的地面上
 
 /** 引道接到地面的路的那一頭：高度貼著地面（地圖檔的高度和遊戲裡的地形差一點點），開過去才不會有一階 */
-function settleEnds(r, sample) {
-  if (r.layer !== CUT || r.ghost) return;
+function settleEnds(r, sample, bridges) {
+  if (r.layer !== CUT || r.ghost || r.trench) return;
   const { p, deck } = r;
   const n = deck.length;
   for (const [k0, step, linked] of [[0, 1, r.link0], [n - 1, -1, r.link1]]) {
-    if (linked) continue;
+    if (linked || bridges.has(spot(p[k0 * 2], p[k0 * 2 + 1]))) continue;
     const lift = deck[k0] - sample(p[k0 * 2], p[k0 * 2 + 1]);
-    if (Math.abs(lift) > 0.6) continue; // 接在橋上的
+    if (Math.abs(lift) > 0.6) continue;
     let s = 0;
     for (let k = k0; k >= 0 && k < n; k += step) {
       if (k !== k0) s += Math.hypot(p[k * 2] - p[(k - step) * 2], p[k * 2 + 1] - p[(k - step) * 2 + 1]);
@@ -422,6 +428,7 @@ export function cutPacked(data, holes) {
  */
 export const FLOOR_STRIDE = 9;
 const FLOOR_CELL = 20;
+const ENDS = [[1, 0, -1], [2, 2, 1]]; // 頭、尾：第幾個位元、座標在哪裡、往外的方向
 
 export class FloorIndex {
   constructor(segs, ox = 0, oz = 0) {
@@ -442,11 +449,25 @@ export class FloorIndex {
     }
   }
 
-  /** 對每一段經過 (x, z) 的引道、隧道呼叫 fn(路面高度, 裡面多高（0 露天）, 第幾段, 這一段的哪裡 0～1) */
+  /** 對每一段經過 (x, z) 的引道、隧道呼叫 fn(路面高度, 裡面多高（0 露天）, 第幾段, 這一段的哪裡 0～1, 離路邊還有多遠；超出頭尾的話是負的：超出多遠, 是不是已經在洞口外面) */
   each(x, z, fn, margin = 0) {
     const list = this.cells.get(Math.floor(x / FLOOR_CELL) * 100003 + Math.floor(z / FLOOR_CELL));
     if (!list) return;
     const s = this.segs;
+    // 在盡頭（洞口）外面：最後一段很短的時候，前面幾段頭尾的半圓也會伸到這裡
+    let mouth = NaN;
+    for (const k of list) {
+      const flat = s[k + 8];
+      if (!flat) continue;
+      const dx = s[k + 2] - s[k];
+      const dz = s[k + 3] - s[k + 1];
+      for (const [bit, q, sign] of ENDS) {
+        if (!(flat & bit)) continue;
+        const ex = x - s[k + q];
+        const ez = z - s[k + q + 1];
+        if ((ex * dx + ez * dz) * sign > 0 && ex * ex + ez * ez <= s[k + 6] * s[k + 6] * 1.3) mouth = s[k + 4 + q / 2];
+      }
+    }
     for (const k of list) {
       const dx = s[k + 2] - s[k];
       const dz = s[k + 3] - s[k + 1];
@@ -457,7 +478,8 @@ export class FloorIndex {
       const ez = z - s[k + 1] - dz * t;
       const half = s[k + 6] - margin;
       if (ex * ex + ez * ez > half * half) continue;
-      fn(s[k + 4] + (s[k + 5] - s[k + 4]) * t, s[k + 7], k, t);
+      const h = s[k + 4] + (s[k + 5] - s[k + 4]) * t;
+      fn(h, s[k + 7], k, t, t === u ? half - Math.hypot(ex, ez) : -Math.hypot(ex, ez) - 1e-6, t !== u && Math.abs(h - mouth) < 1.5);
     }
   }
 

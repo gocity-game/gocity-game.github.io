@@ -1,5 +1,7 @@
 // [北台灣] 地形高度：兩個背景執行緒（地形、街道）用同一套算法，路面、腳底、車輪才會對齊。
-import { isSunken } from './tunnelShape.js';
+import { findApproaches } from './approach.js';
+import { shapeDecks, smoothDecks } from './deckCurve.js';
+import { CUT, isSunken } from './tunnelShape.js';
 
 const BAND = 150; // 信義區外圍這麼寬的範圍，地形慢慢接到信義區的高度
 export const SEA_LEVEL = -1.5; // 海面的高度（公尺；海底在更下面）
@@ -54,17 +56,29 @@ export function blendToCore(heights, grid, i, j, cfg) {
 }
 
 /**
+ * 橋面的高度。
  * 橋降到地面的地方（引道、和地面的路接起來的那一頭）：地圖資料裡最低比地面高 0.15 公尺，
- * 街道的路面只比地面高 0.04 公尺，慢慢降下來，開過去才不會有一階（橋面畫在 deck + 0.05）
+ * 街道的路面只比地面高 0.04 公尺，慢慢降下來，開過去才不會有一階（橋面畫在 deck + 0.05）。
+ * 橋頭外面多鋪一小段引道（tile.approaches，見 approach.js），再把全部的橋面修圓（見 deckCurve.js）。
  */
-export function settleDecks(tile, sample) {
+export function settleDecks(tile, sample, cfg, i, j) {
+  const spot = (p, k) => Math.round(p[k * 2] * 10) * 65536 + Math.round(p[k * 2 + 1] * 10);
+  const tubes = new Set(); // 隧道的兩頭：接著的橋要和它一樣高
+  for (const r of tile.roads) if (isSunken(r)) tubes.add(spot(r.p, 0)).add(spot(r.p, r.p.length / 2 - 1));
   for (const r of tile.roads) {
     if (!r.bridge || isSunken(r)) continue;
     for (let k = 0; k < r.deck.length; k++) {
       const lift = r.deck[k] - sample(r.p[k * 2], r.p[k * 2 + 1]);
-      if (lift < 1.2) r.deck[k] -= 0.16 * (1 - smoothstep(0.15, 1.2, lift));
+      if (lift < 1.2 && !tubes.has(spot(r.p, k))) r.deck[k] -= 0.16 * (1 - smoothstep(0.15, 1.2, lift));
     }
   }
+  const found = findApproaches(tile, sample, cfg, i, j);
+  tile.approaches = found.roads;
+  const roads = tile.approaches.length ? tile.roads.concat(tile.approaches) : tile.roads;
+  smoothDecks(roads, cfg.tile, sample, found);
+  shapeDecks(roads, cfg.tile, sample);
+  // 路堤旁邊的山坡比較高的那一段：和隧道的引道一樣，地面挖開、兩邊有牆（prepareTunnels）
+  tile.trenches = tile.approaches.filter((r) => r.trench).map((r) => ({ ...r, layer: CUT, approach: false, bank: false }));
 }
 
 /** 第 i、j 格的地面高度（格子裡的座標）：落在信義區裡面的用信義區自己的地形（隧道的引道、洞口才會貼著看得到的地面） */

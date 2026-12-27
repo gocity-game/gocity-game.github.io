@@ -11,6 +11,7 @@ import { createRandom } from '../../utils/random.js';
 import { TileDrape } from './TileDrape.js';
 import { lampPools } from './lampPools.js';
 import { avoidWalls } from './avoidWalls.js';
+import { BANK, DeckIndex, SurfacePick } from './deckSurface.js';
 import { shiftLanes, WallIndex } from './laneShift.js';
 import { LowDecks, ON_GROUND, WALK_CLEAR } from './lowDecks.js';
 import { makeSampler, xinyiHeight } from './regionHeights.js';
@@ -129,7 +130,8 @@ export function buildStreets({ i, j, tiles, cfg, points, walls = null, doors = t
   planSignals(network, cfg.signals);
   const wallIndex = walls?.length ? new WallIndex(walls) : null;
   const lanes = wallIndex ? network.lanes.filter((lane) => lane.ai && lane.edge.near) : [];
-  const laneHeight = (lane, x, z) => (lane.edge.raised ? deckHeight(lane.edge, x, z) : sample(x, z));
+  const banks = banksAround(tiles, i, j);
+  const laneHeight = (lane, x, z) => (lane.edge.raised ? deckHeight(lane.edge, x, z) : banks ? banks(x, z, sample(x, z)) : sample(x, z));
   const shifted = lanes.length ? shiftLanes(lanes, wallIndex, laneHeight) : new Map();
   const shut = lanes.length ? avoidWalls(network, lanes, shifted, wallIndex, laneHeight) : null; // 挪了還是會撞到牆的不走
   if (shut?.lanes || shut?.turns) network._markOpen(open);
@@ -196,6 +198,29 @@ export function buildStreets({ i, j, tiles, cfg, points, walls = null, doors = t
 /** 折線 p 的第 k 點開始的那一段，離這一格近不近 */
 function nearHere(p, k, ox, oz) {
   return Math.max(p[k], p[k + 2]) + ox > -NEAR && Math.min(p[k], p[k + 2]) + ox < SIZE + NEAR && Math.max(p[k + 1], p[k + 3]) + oz > -NEAR && Math.min(p[k + 1], p[k + 3]) + oz < SIZE + NEAR;
+}
+
+/** 隧道口外面的路堤（approach.js）：地面的車道開在上面，旁邊的山坡挖開。回傳 (x, z, 地面) → 高度；附近沒有路堤回傳 null */
+function banksAround(tiles, i, j) {
+  const list = [];
+  const dug = [];
+  for (const t of tiles.values()) {
+    const ox = (t.i - i) * SIZE;
+    const oz = (t.j - j) * SIZE;
+    for (const r of t.approaches ?? []) {
+      if (!r.bank) continue;
+      for (let k = 0; k + 1 < r.deck.length; k++) (r.trench ? dug : list).push(r.p[k * 2] + ox, r.p[k * 2 + 1] + oz, r.p[k * 2 + 2] + ox, r.p[k * 2 + 3] + oz, r.deck[k], r.deck[k + 1], r.width / 2 + 0.2, BANK, 1, 1);
+    }
+  }
+  if (!list.length && !dug.length) return null;
+  const [filled, open] = [list, dug].map((segs) => new DeckIndex(segs, 0, 0));
+  const pick = new SurfacePick();
+  return (x, z, ground) => {
+    open.visit(x, z, -Infinity, pick.reset());
+    if (pick.height > -Infinity) return pick.height;
+    filled.visit(x, z, -Infinity, pick);
+    return Math.max(ground, pick.height);
+  };
 }
 
 /** 這一格和旁邊一點點的地面，哪些地方挖開了（隧道的引道、頂露在外面的隧道；streetWorker.js 算好放在 t.holes） */

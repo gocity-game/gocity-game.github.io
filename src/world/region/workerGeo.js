@@ -190,6 +190,39 @@ export function strip(geo, p, f, offsets, halves, height, color, uvScale = 6, k0
   }
 }
 
+/**
+ * 橋面：near(k) 是 true 的那幾段離地面很近，左右也切成 3 公尺一格，中間的地面比兩邊高時草地才不會從路面冒出來；
+ * 其他的和 strip 一樣只有左右兩邊
+ */
+export function deckStrip(geo, p, f, halves, height, color, near, uvScale = 6) {
+  if (geo instanceof NoGeo) return;
+  for (let k = 0; k < f.n - 1; ) {
+    const low = near(k);
+    let end = k + 1;
+    while (end < f.n - 1 && near(end) === low) end++;
+    if (!low) strip(geo, p, f, 0, halves, height, color, uvScale, k, end);
+    else {
+      let wide = 0;
+      for (let q = k; q <= end; q++) wide = Math.max(wide, halves[q]);
+      const N = Math.max(2, Math.ceil((wide * 2) / 3));
+      let prev = null;
+      for (let q = k; q <= end; q++) {
+        const half = halves[q] * f.miter[q];
+        const row = [];
+        for (let c = 0; c <= N; c++) {
+          const o = half * (1 - (2 * c) / N);
+          const x = p[q * 2] + f.nx[q] * o;
+          const z = p[q * 2 + 1] + f.nz[q] * o;
+          row.push(geo.vertex(x, height(q, x, z), z, 0, 1, 0, ((halves[q] * 2) / uvScale) * (c / N), f.s[q] / uvScale, color));
+        }
+        if (prev) for (let c = 0; c < N; c++) geo.idx.push(prev[c], prev[c + 1], row[c], prev[c + 1], row[c + 1], row[c]);
+        prev = row;
+      }
+    }
+    k = end;
+  }
+}
+
 /** 虛線：每 period 公尺畫 dash 公尺 */
 export function dashed(geo, p, f, offset, half, height, color, dash, period) {
   if (geo instanceof NoGeo) return;

@@ -5,9 +5,12 @@ import { ShapeUtils, Vector2 } from 'three';
 import { buildRoofData, roofBuffers } from '../roofIndex.js';
 import { fetchBytes, parseTile } from './tileFormat.js';
 import { blendToCore, makeSampler, realGround, SEA_LEVEL, settleDecks, smoothstep } from './regionHeights.js';
+import { curveDeck } from './deckCurve.js';
+import { BANK, SurfacePick } from './deckSurface.js';
+import { levelRoads } from './roadBed.js';
 import { flareAt, roundBends } from './roadShape.js';
 import { clearTileBuildings, laneLayout } from './streetWindow.js';
-import { dashed, densify, frames, Geo, hex, NoGeo, strip } from './workerGeo.js';
+import { dashed, deckStrip, densify, frames, Geo, hex, NoGeo, strip } from './workerGeo.js';
 import { CUT, cutMesh, cutPacked, isSunken, prepareTunnels, WALL_GAP } from './tunnelShape.js';
 import { buildTunnels } from './tunnelMesh.js';
 import { waterMap } from '../water/waterMap.js'; // [水面]
@@ -235,6 +238,10 @@ const CONCRETE_DARK = hex('#8d8a84');
 const GRAVEL = hex('#7b7369');
 const STEEL = hex('#4a4744');
 const MARK_LIFT = 0.018;
+const ON_STREET = 0.04; // 玩家附近的街道比地形高多少
+const EASED = 45; // 接著引道的橋頭往內這麼長（公尺）
+const BARE = 1.8; // 這一段離地不到這麼高就沒有欄杆（公尺；deckSurface.js 的 INSIDE 加 0.5 要比它大）
+const LOW_DECK = 1.5; // 橋面離地不到這麼高：看看左右的地面會不會冒出來（公尺）
 
 const rankOf = (r) => ROAD_RANK[cfg.roadClasses[r.cls]] ?? 2;
 const newGeo = () => (cfg.only === 'walls' ? new NoGeo() : new Geo());
@@ -243,7 +250,7 @@ function buildRoads(tile, sample, out, tunnels, real) {
   const ground = { roads: newGeo(), marks: newGeo() }; // 地面的路（玩家附近換成細緻的街道，見 RegionStreets）
   const upper = { roads: newGeo(), marks: newGeo() }; // 橋面
   const bridges = newGeo();
-  const decks = []; // 橋面：ax, az, bx, bz, ha, hb, half
+  const decks = []; // 橋面，格式見 deckSurface.js 的 DECK_STRIDE
   const colliders = []; // cx, cz, halfLength, halfWidth, angle, y0, y1
   const centerlines = []; // 給小地圖：[rank, x0, z0, x1, z1, …]
   const piers = []; // 橋墩先記下來，最後再看會不會擋到別的路
@@ -252,12 +259,22 @@ function buildRoads(tile, sample, out, tunnels, real) {
   const joints = new Map();
   const lines = []; // 標線：全部的橋面都登記好再畫（匝道的標線不畫到主線的車道上）
   let roadIndex = 0;
-  for (const r of tile.roads) {
+  for (const r of tile.approaches?.length ? tile.roads.concat(tile.approaches) : tile.roads) {
     roadIndex++;
     if (isSunken(r)) {
       // 隧道、引道另外畫（tunnelMesh.js）；露天的引道上面橋墩不能立
       if (r.layer === CUT) for (let k = 0; k + 3 < r.p.length; k += 2) occupied.add(r.p[k], r.p[k + 1], r.p[k + 2], r.p[k + 3], r.width / 2 + WALL_GAP + 0.6, -Infinity, roadIndex);
       if (!r.ghost) centerlines.push({ rank: rankOf(r), p: densify(r.p, 20).p });
+      continue;
+    }
+    if (r.trench) {
+      // 路堤挖開山坡的那一段：路面、牆和引道一樣在 tunnelMesh.js 畫，這裡只記高度
+      const skin = 0.05 - (10 - rankOf(r)) * 0.0025;
+      for (let k = 0; k + 1 < r.deck.length; k++) {
+        const seg = [r.p[k * 2], r.p[k * 2 + 1], r.p[k * 2 + 2], r.p[k * 2 + 3]];
+        occupied.add(...seg, r.width / 2 + WALL_GAP + 0.6, -Infinity, roadIndex);
+        decks.push(...seg, r.deck[k] + skin, r.deck[k + 1] + skin, r.width / 2 + 0.2, BANK, 1, 1);
+      }
       continue;
     }
     if (r.ghost) {
@@ -278,17 +295,26 @@ function buildRoads(tile, sample, out, tunnels, real) {
     const half = r.width / 2;
     const lift = 0.1 + rank * 0.012;
     const { roads, marks } = r.bridge ? upper : ground;
-    const { p, extra: deck } = densify(r.p, r.bridge ? 6 : 7, r.deck);
+    const { p, deck, lift: raise } = r.bridge ? curveDeck(r, 6) : densify(r.p, 7);
     const f = frames(p);
     if (f.n < 2) continue;
     const color = ROAD_COLOR[name] ?? ROAD_COLOR.default;
     // 高度：橋面用算好的高度，地面的路貼著地形（左右兩邊各自取樣，斜坡上也貼地）。
     // 匝道和主線疊在一起的地方一樣高：小路低一點點，看到的是主線的路面
     const skin = 0.05 - (10 - rank) * 0.0025;
-    const surface = (k, x, z) => (r.bridge ? deck[k] + skin : sample(x, z) + lift);
+    // 橋面接到地面的那一頭（raise < 1）：左右兩邊跟著地面的傾斜，地面左右不一樣高時才不會有一階。(cx, cz)：中線上的那一點
+    // 離地很近的橋面不能比地面低（車子也是走在比較高的那一個上面）
+    const settled = (h, up, x, z, cx, cz) => {
+      const c = sample(cx, cz);
+      if (h - c > LOW_DECK) return h + skin;
+      const g = sample(x, z);
+      return Math.max(h + skin * up + (ON_STREET + g - c) * (1 - up), g + ON_STREET + 0.02);
+    };
+    const surface = (k, x, z) => (r.bridge ? settled(deck[k], raise[k], x, z, p[k * 2], p[k * 2 + 1]) : sample(x, z) + lift);
     const wide = deckWidths(r, p); // 每一點從中線到邊邊多寬（橋面在接頭會比較寬）
-    strip(roads, p, f, 0, wide, surface, color);
-    centerlines.push({ rank, p });
+    if (r.bridge) deckStrip(roads, p, f, wide, surface, color, (k) => Math.min(deck[k] - sample(p[k * 2], p[k * 2 + 1]), deck[k + 1] - sample(p[k * 2 + 2], p[k * 2 + 3])) < LOW_DECK);
+    else strip(roads, p, f, 0, wide, surface, color);
+    if (!r.approach) centerlines.push({ rank, p });
     for (let k = 0; k < f.n - 1; k++) {
       const top = r.bridge ? Math.min(deck[k], deck[k + 1]) : -Infinity;
       occupied.add(p[k * 2], p[k * 2 + 1], p[k * 2 + 2], p[k * 2 + 3], Math.max(wide[k], wide[k + 1]) + 0.8, top, roadIndex, r.bridge ? deck[k] : 0, r.bridge ? deck[k + 1] : 0, wide[k], rank, heading(r), wide[k + 1]);
@@ -297,11 +323,15 @@ function buildRoads(tile, sample, out, tunnels, real) {
     // 標線：大馬路才畫
     if (rank >= 6 && r.width >= 6 && name !== 'busway') {
       const index = roadIndex;
-      const deckAt = (q) => (Array.isArray(q) ? deck[q[0]] + (deck[Math.min(q[0] + 1, deck.length - 1)] - deck[q[0]]) * q[1] : deck[q]); // q 是 [段, 比例] 或點的編號
+      const along = (list, q, step = 1, o = 0) => {
+        if (!Array.isArray(q)) return list[q * step + o];
+        const a = list[q[0] * step + o];
+        return a + ((list[(q[0] + 1) * step + o] ?? a) - a) * q[1];
+      };
       const mh = (q, x, z) => {
         if (!r.bridge) return sample(x, z) + lift + MARK_LIFT;
-        const h = deckAt(q);
-        return occupied.beneath(x, z, h, index, rank) ? null : h + skin + MARK_LIFT;
+        const h = along(deck, q);
+        return occupied.beneath(x, z, h, index, rank) ? null : settled(h, along(raise, q), x, z, along(p, q, 2), along(p, q, 2, 1)) + MARK_LIFT;
       };
       const twoWay = r.oneway === 0;
       const lanes = laneLayout(name, r.width, !twoWay, r.lanes); // 每個方向幾線（和 NPC 開的車道一樣）
@@ -327,7 +357,7 @@ function buildRoads(tile, sample, out, tunnels, real) {
             const mouth = (q, x, z) => {
               if (!r.bridge) return false;
               const k = Array.isArray(q) ? q[0] : q;
-              return occupied.deckCover(x + f.nx[k] * side, z + f.nz[k] * side, deckAt(q), index, rank);
+              return occupied.deckCover(x + f.nx[k] * side, z + f.nz[k] * side, along(deck, q), index, rank);
             };
             strip(marks, p, f, wide.map((w) => side * (w - 0.35)), 0.08, (q, x, z) => (mouth(q, x, z) ? null : mh(q, x, z)), WHITE, 6);
             if (r.bridge) dashed(marks, p, f, side * (half - 0.35), 0.08, (q, x, z) => (mouth(q, x, z) ? mh(q, x, z) : null), WHITE, 2, 5);
@@ -337,7 +367,7 @@ function buildRoads(tile, sample, out, tunnels, real) {
     }
 
     if (r.bridge) {
-      bridgeJobs.push({ p, f, deck, half, wide, roadIndex, skin, one: heading(r) });
+      bridgeJobs.push({ p, f, deck, raise, surface, landed: r.landed ?? 0, eased: r.eased ?? 0, half, wide, roadIndex, skin, one: heading(r), low: r.approach === true && !r.bank, bank: r.bank === true });
       // 橋的兩端（接到別的橋的地方）：記下來，等一下補接縫
       for (const e of [0, f.n - 1]) {
         const x = p[e * 2];
@@ -357,7 +387,7 @@ function buildRoads(tile, sample, out, tunnels, real) {
   // 橋和橋接起來的地方（匝道分出去、兩條高架併在一起）：兩條路的邊之間會有一塊三角形的缺口，補一塊圓的橋面
   for (const j of joints.values()) {
     const R = j.half + 0.4;
-    decks.push(j.x, j.z, j.x, j.z, j.h + 0.05, j.h + 0.05, R);
+    decks.push(j.x, j.z, j.x, j.z, j.h + 0.05, j.h + 0.05, R, 0, 1, 1);
     const N = 18;
     const c = upper.roads.vertex(j.x, j.h - 0.03, j.z, 0, 1, 0, 0, 0, j.color);
     const ring = [];
@@ -372,38 +402,43 @@ function buildRoads(tile, sample, out, tunnels, real) {
   }
   for (const draw of lines) draw();
   const wet = waterTest(tile);
-  for (const { p, f, deck, half, wide, roadIndex, skin, one } of bridgeJobs) {
+  for (const { p, f, deck, raise, surface, landed, eased, half, wide, roadIndex, skin, one, low, bank } of bridgeJobs) {
     // 橋：側面、底面、欄杆、橋墩；碰撞：欄杆（車子不會掉下去）、橋墩
     // 離地不高的引道：下面是實心的（擋土牆），底下有路、有水的地方才是空的
     const RAIL = 0.85;
     const bottom = (x, z, h) => h - slab(h - sample(x, z), THICK);
-    let before = 0; // 前一段：0 貼地、1 實心、2 空的
+    let before = eased & 1 ? 1 : 0; // 前一段：0 貼地、1 實心（引道也是）、2 空的
     for (let k = 0; k < f.n - 1; k++) {
       const ax = p[k * 2];
       const az = p[k * 2 + 1];
       const bx = p[k * 2 + 2];
       const bz = p[k * 2 + 3];
-      const ha = deck[k] + skin;
-      const hb = deck[k + 1] + skin;
-      decks.push(ax, az, bx, bz, ha, hb, Math.max(wide[k], wide[k + 1]) + 0.2);
+      const ha = deck[k] + skin * raise[k]; // 接到地面的那一頭剛好是地面的高度
+      const hb = deck[k + 1] + skin * raise[k + 1];
+      const lift0 = ha - sample(ax, az);
+      const lift1 = hb - sample(bx, bz);
+      // 離地很低的一段沒有欄杆。接著引道的橋頭墊高了，欄杆要離橋頭一樣遠，不然會擋到從旁邊併進來的車道
+      const gentle = (eased & 1 && f.s[k] < EASED) || (eased & 2 && f.s[f.n - 1] - f.s[k + 1] < EASED);
+      const bare = low || Math.max(lift0, lift1) < (gentle ? BARE : 0.6);
+      decks.push(ax, az, bx, bz, ha, hb, Math.max(wide[k], wide[k + 1]) + 0.2, (k === 0 ? landed & 1 : 0) | (k === f.n - 2 ? landed & 2 : 0) | (bank ? BANK : low || (gentle && bare) ? 4 : 0), raise[k], raise[k + 1]);
       const wa = wide[k] * f.miter[k];
       const wb = wide[k + 1] * f.miter[k + 1];
       const la = [ax + f.nx[k] * wa, az + f.nz[k] * wa];
       const lb = [bx + f.nx[k + 1] * wb, bz + f.nz[k + 1] * wb];
       const ra = [ax - f.nx[k] * wa, az - f.nz[k] * wa];
       const rb = [bx - f.nx[k + 1] * wb, bz - f.nz[k + 1] * wb];
-      const lift0 = ha - sample(ax, az);
-      const lift1 = hb - sample(bx, bz);
-      if (lift0 < 0.6 && lift1 < 0.6) {
+      if (bare) {
         // 貼地的引道：沒有欄杆，只有矮矮的側面（不然從旁邊看路面是懸空的）
-        before = 0;
+        before = gentle ? 1 : 0;
         if (Math.max(lift0, lift1) < 0.1) continue;
         for (const [a, b, s] of [[la, lb, 1], [ra, rb, -1]]) {
-          bridges.quad(a[0], Math.min(ha - 0.02, sample(a[0], a[1]) - 0.2), a[1], b[0], Math.min(hb - 0.02, sample(b[0], b[1]) - 0.2), b[1], b[0], hb - 0.01, b[1], a[0], ha - 0.01, a[1], 0, 0, 1, 1, CONCRETE, f.nx[k] * s, 0, f.nz[k] * s);
+          const ya = surface(k, a[0], a[1]);
+          const yb = surface(k + 1, b[0], b[1]);
+          bridges.quad(a[0], Math.min(ya - 0.02, sample(a[0], a[1]) - 0.2), a[1], b[0], Math.min(yb - 0.02, sample(b[0], b[1]) - 0.2), b[1], b[0], yb - 0.01, b[1], a[0], ya - 0.01, a[1], 0, 0, 1, 1, CONCRETE, f.nx[k] * s, 0, f.nz[k] * s);
         }
         continue;
       }
-      const solid = Math.max(lift0, lift1) < SOLID && solidUnder(occupied, wet, ax, az, bx, bz, ha, hb, roadIndex);
+      const solid = bank || (Math.max(lift0, lift1) < SOLID && solidUnder(occupied, wet, ax, az, bx, bz, ha, hb, roadIndex));
       // 實心和空的交界：橋台（一面牆，朝空的那一邊）；整條路的頭尾也做（接著的可能是空的，兩邊都實心就看不到）
       const abut = (l, r, x, z, h, q, s) => {
         const foot = sample(x, z) - 0.5;
@@ -413,7 +448,7 @@ function buildRoads(tile, sample, out, tunnels, real) {
       };
       if (solid && before !== 1) abut(la, ra, ax, az, ha, k, -1);
       if (!solid && before === 1) abut(la, ra, ax, az, ha, k, 1);
-      if (solid && k === f.n - 2) abut(lb, rb, bx, bz, hb, k + 1, 1);
+      if (solid && k === f.n - 2 && !(eased & 2)) abut(lb, rb, bx, bz, hb, k + 1, 1);
       before = solid ? 1 : 2;
       // 底面（朝下）
       if (!solid) bridges.quad(la[0], bottom(la[0], la[1], ha), la[1], ra[0], bottom(ra[0], ra[1], ha), ra[1], rb[0], bottom(rb[0], rb[1], hb), rb[1], lb[0], bottom(lb[0], lb[1], hb), lb[1], 0, 0, 1, 1, CONCRETE_DARK, 0, -1, 0);
@@ -426,7 +461,7 @@ function buildRoads(tile, sample, out, tunnels, real) {
       railSide(bridges, colliders, occupied, roadIndex, rb, ra, hb, ha, -f.nx[k + 1], -f.nz[k + 1], -f.nx[k], -f.nz[k], under, RAIL, travel);
     }
     // 橋墩：每 36 公尺一根（橋面離地 3 公尺以上）
-    for (let s = 18; s < f.s[f.n - 1]; s += 36) {
+    for (let s = bank ? Infinity : 18; s < f.s[f.n - 1]; s += 36) {
       let k = 0;
       while (k < f.n - 2 && f.s[k + 1] < s) k++;
       const t = f.s[k + 1] > f.s[k] ? (s - f.s[k]) / (f.s[k + 1] - f.s[k]) : 0;
@@ -676,6 +711,8 @@ function deckWidths(r, p) {
 const heading = (r) => (r.oneway === 1 ? 1 : r.oneway === 2 ? -1 : 0);
 const FACING = 1.5; // 對向的單行道疊到這麼多（公尺）才算接在一起，中間不做護欄
 
+const _pick = new SurfacePick();
+
 /** 線段的格子索引：某一點附近有沒有路（橋墩用） */
 class SegmentGrid {
   constructor(cell) {
@@ -700,12 +737,12 @@ class SegmentGrid {
     }
   }
 
-  /** (x, z) 的橋面高度（離 h 最近、差 1.5 公尺以內的那一條），沒有就是 null */
+  /** (x, z) 的橋面高度（和 h 差 1.5 公尺以內的；和輪子踩到的一樣，見 deckSurface.js），沒有就是 null */
   deckHeight(x, z, h) {
     const list = this.map.get(Math.floor(x / this.cell) * 100000 + Math.floor(z / this.cell));
     if (!list) return null;
     const s = this.segs;
-    let best = null;
+    _pick.reset();
     for (const k of list) {
       if (s[k + 5] === -Infinity) continue;
       const ax = s[k];
@@ -713,12 +750,15 @@ class SegmentGrid {
       const dx = s[k + 2] - ax;
       const dz = s[k + 3] - az;
       const len2 = dx * dx + dz * dz;
-      const u = len2 > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / len2)) : 0;
-      if (Math.hypot(x - (ax + dx * u), z - (az + dz * u)) > s[k + 9] + (s[k + 12] - s[k + 9]) * u) continue;
+      const raw = len2 > 0 ? ((x - ax) * dx + (z - az) * dz) / len2 : -1;
+      const u = Math.min(1, Math.max(0, raw));
+      const d = Math.hypot(x - (ax + dx * u), z - (az + dz * u));
+      const wide = s[k + 9] + (s[k + 12] - s[k + 9]) * u;
       const y = s[k + 7] + (s[k + 8] - s[k + 7]) * u;
-      if (Math.abs(y - h) < 1.5 && (best === null || Math.abs(y - h) < Math.abs(best - h))) best = y;
+      if (d <= wide && Math.abs(y - h) < 1.5) _pick.add(y, raw === u ? wide - d : -d - 1e-6);
     }
-    return best;
+    const y = _pick.height;
+    return y > -Infinity ? y : null;
   }
 
   /** 橋面上的 (x, z) 是不是和更大的路疊在一起（看到的是那條路的路面，這條的標線不用畫） */
@@ -1042,12 +1082,13 @@ function buildTile(tile) {
   // 靠近信義區：慢慢接到信義區原本的地形
   roundBends(tile);
   blendToCore(heights, grid, i, j, cfg);
+  levelRoads(tile, i, j, cfg, makeSampler); // 國道下面的地形整平一點
   const c = cfg.core;
   const sample = makeSampler(heights, grid, cell);
-  settleDecks(tile, sample);
+  settleDecks(tile, sample, cfg, i, j);
   clearTileBuildings(tile, cfg.roadClasses, sample); // 房子讓開馬路（街道的背景執行緒也做一樣的事）
   const real = realGround(sample, i, j, cfg);
-  const { list: tunnels, holes } = prepareTunnels(tile.roads, real); // 隧道的引道：地面要挖開
+  const { list: tunnels, holes } = prepareTunnels(tile.roads.concat(tile.trenches), real); // 隧道的引道：地面要挖開
 
   if (cfg.only === 'walls') {
     // 檢查車道的工具（tools/north/headless.mjs）只要碰撞的方塊
@@ -1055,7 +1096,7 @@ function buildTile(tile) {
     buildRoads(tile, sample, out, tunnels, real);
     buildRails(tile, sample, out);
     buildBuildings(tile, sample, ox, oz, out);
-    return { result: { type: 'walls', i, j, colliders: new Float32Array(out.colliders) }, transfer: [] };
+    return { result: { type: 'walls', i, j, colliders: new Float32Array(out.colliders), decks: new Float32Array(out.decks), floors: new Float32Array(out.tunnel.floors), heights: new Float32Array(heights), roads: tile.roads }, transfer: [] };
   }
 
   // 地形網格（整格都在信義區裡面的小格不畫）

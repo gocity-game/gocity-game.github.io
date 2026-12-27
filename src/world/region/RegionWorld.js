@@ -25,6 +25,7 @@ import { RegionMap } from './RegionMap.js';
 import { RegionStreets } from './RegionStreets.js';
 import { RegionTunnels } from './RegionTunnels.js';
 import { RegionWoods } from './RegionWoods.js';
+import { DeckIndex, SurfacePick } from './deckSurface.js';
 import { freeAfterUpload, geometryOf } from './regionGeometry.js';
 import { SEA_LEVEL } from './regionHeights.js';
 import { fetchBytes } from './tileFormat.js';
@@ -46,7 +47,7 @@ const BAND = 150; // 和 regionWorker.js 一樣：信義區外圍 150 公尺慢�
 const COLLIDE_NEAR = 700; // 離玩家這麼近的格子才放碰撞方塊
 const COLLIDE_FAR = 1150;
 const BOXES_PER_FRAME = 2500;
-const DECK_CELL = 20;
+const _pick = new SurfacePick();
 
 const OV_COLORS = [
   new Color('#878e72'), // 0 平地
@@ -194,6 +195,7 @@ export class RegionWorld {
     const world = this.world;
     const c = this.core;
     world.terrain.sampleHeight = (x, z, maxTop) => this.heightAt(x, z, maxTop);
+    this._ground = (x, z) => this.heightAt(x, z);
     const inCore = (x, z) => x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ;
 
     // 信義區的地圖資料有一些路、樹伸到範圍外（OpenStreetMap 整條路一起下載）：那些地方的高度是舊的，改由這裡負責
@@ -491,7 +493,7 @@ export class RegionWorld {
       lines: msg.lines,
       wet: msg.wet,
       water: msg.water, // [水面] 游泳用：{ size, mask }
-      deckGrid: this._indexDecks(msg.decks, msg.i * size, msg.j * size),
+      deckGrid: msg.decks.length ? new DeckIndex(msg.decks, msg.i * size, msg.j * size) : null,
       buildings: msg.stats.buildings,
     });
     this._addRoofs(t, msg.roofData);
@@ -663,35 +665,6 @@ export class RegionWorld {
 
   // ---------------------------------------------------------------------------
   // 橋面
-  _indexDecks(decks, ox, oz) {
-    if (!decks.length) return null;
-    const grid = new Map();
-    const segs = new Float32Array(decks.length);
-    for (let k = 0; k < decks.length; k += 7) {
-      segs[k] = decks[k] + ox;
-      segs[k + 1] = decks[k + 1] + oz;
-      segs[k + 2] = decks[k + 2] + ox;
-      segs[k + 3] = decks[k + 3] + oz;
-      segs[k + 4] = decks[k + 4];
-      segs[k + 5] = decks[k + 5];
-      segs[k + 6] = decks[k + 6];
-      const half = segs[k + 6];
-      const x0 = Math.floor((Math.min(segs[k], segs[k + 2]) - half) / DECK_CELL);
-      const x1 = Math.floor((Math.max(segs[k], segs[k + 2]) + half) / DECK_CELL);
-      const z0 = Math.floor((Math.min(segs[k + 1], segs[k + 3]) - half) / DECK_CELL);
-      const z1 = Math.floor((Math.max(segs[k + 1], segs[k + 3]) + half) / DECK_CELL);
-      for (let gx = x0; gx <= x1; gx++) {
-        for (let gz = z0; gz <= z1; gz++) {
-          const key = gx * 100000 + gz;
-          let list = grid.get(key);
-          if (!list) grid.set(key, (list = []));
-          list.push(k);
-        }
-      }
-    }
-    return { grid, segs };
-  }
-
   /** (x, z) 不高於 maxTop 的最高橋面；沒有就回傳 -Infinity */
   deckAt(x, z, maxTop) {
     // 這一格的橋面（信義區裡面也有：信義區的地圖沒有做高架快速道路，由這裡補上）；靠近格子邊的話也看隔壁那一格（橋可能跨過格子的邊）
@@ -700,38 +673,11 @@ export class RegionWorld {
     const i1 = Math.floor((x + 15) / size);
     const j0 = Math.floor((z - 15) / size);
     const j1 = Math.floor((z + 15) / size);
-    let best = -Infinity;
+    _pick.reset();
     for (let i = i0; i <= i1; i++) {
-      for (let j = j0; j <= j1; j++) {
-        const h = this._deckIn(this.tiles.get(tileKey(i, j)), x, z, maxTop);
-        if (h > best) best = h;
-      }
+      for (let j = j0; j <= j1; j++) this.tiles.get(tileKey(i, j))?.deckGrid?.visit(x, z, maxTop, _pick, this._ground);
     }
-    return best;
-  }
-
-  _deckIn(t, x, z, maxTop) {
-    const index = t?.deckGrid;
-    if (!index) return -Infinity;
-    const list = index.grid.get(Math.floor(x / DECK_CELL) * 100000 + Math.floor(z / DECK_CELL));
-    if (!list) return -Infinity;
-    const s = index.segs;
-    let best = -Infinity;
-    for (const k of list) {
-      const ax = s[k];
-      const az = s[k + 1];
-      const dx = s[k + 2] - ax;
-      const dz = s[k + 3] - az;
-      const len2 = dx * dx + dz * dz;
-      const u = len2 > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / len2)) : 0;
-      const ex = x - (ax + dx * u);
-      const ez = z - (az + dz * u);
-      const half = s[k + 6];
-      if (ex * ex + ez * ez > half * half) continue;
-      const h = s[k + 4] + (s[k + 5] - s[k + 4]) * u;
-      if (h <= maxTop && h > best) best = h;
-    }
-    return best;
+    return _pick.height;
   }
 
   // ---------------------------------------------------------------------------

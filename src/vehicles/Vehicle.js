@@ -3,6 +3,7 @@ import { approach, clamp, damp, wrapAngle } from '../utils/math.js';
 
 const GRAVITY = 9.81;
 const TWO_PI = Math.PI * 2;
+const SOFT_SPEED = 22; // 到這個速度（公尺/秒）懸吊最軟
 
 /** 路面狀況（所有車共用）：traction 1 是乾燥路面；下雨路濕時天氣系統會調低，車子比較容易打滑、煞車距離變長 */
 export const surface = { traction: 1 };
@@ -215,11 +216,15 @@ export class Vehicle {
     const rz = this.rz * track * 0.5;
     const x = this.position.x;
     const z = this.position.z;
+    // 上下坡：車身先沿著坡度升降，才不會慢一拍（陡坡開很快時，輪子會掉到橋面底下）
+    const climb = snap || this.fallSpeed ? 0 : clamp(Math.tan(this.groundPitch), -0.4, 0.4);
+    this.position.y += climb * this.forwardSpeed * h;
     const maxTop = this.position.y + 0.55; // 低於這個高度的台階（例如人行道）可以直接開上去
-    const frontLeft = heightAt(x + fx - rx, z + fz - rz, maxTop);
-    const frontRight = heightAt(x + fx + rx, z + fz + rz, maxTop);
-    const rearLeft = heightAt(x - fx - rx, z - fz - rz, maxTop);
-    const rearRight = heightAt(x - fx + rx, z - fz + rz, maxTop);
+    const nose = climb * wheelbase * 0.5; // 車頭在坡上比車身中間高多少
+    const frontLeft = heightAt(x + fx - rx, z + fz - rz, maxTop + nose);
+    const frontRight = heightAt(x + fx + rx, z + fz + rz, maxTop + nose);
+    const rearLeft = heightAt(x - fx - rx, z - fz - rz, maxTop - nose);
+    const rearRight = heightAt(x - fx + rx, z - fz + rz, maxTop - nose);
 
     const targetY = (frontLeft + frontRight + rearLeft + rearRight) / 4;
     const targetPitch = Math.atan2(frontLeft + frontRight - rearLeft - rearRight, wheelbase * 2);
@@ -236,10 +241,13 @@ export class Vehicle {
       this.groundPitch = targetPitch;
       this.groundRoll = targetRoll;
     } else {
+      // 懸吊：開得越快越軟，路面的小折角才不會讓車身一直抖；離地面太遠時還是要趕快跟上
       this.fallSpeed = 0;
-      this.position.y = damp(this.position.y, targetY, 16, h);
-      this.groundPitch = damp(this.groundPitch, targetPitch, 16, h);
-      this.groundRoll = damp(this.groundRoll, targetRoll, 16, h);
+      const pace = Math.min(1, Math.abs(this.forwardSpeed) / SOFT_SPEED);
+      const off = Math.min(1, Math.max(0, (Math.abs(targetY - this.position.y) - 0.08) / 0.17));
+      this.position.y = damp(this.position.y, targetY, 16 - 11 * pace * (1 - off), h);
+      this.groundPitch = damp(this.groundPitch, targetPitch, 16 - 8 * pace, h);
+      this.groundRoll = damp(this.groundRoll, targetRoll, 16 - 8 * pace, h);
     }
     this.slope = Math.sin(this.groundPitch);
   }

@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 const NEAR = 80; // 旁邊格子的牆看多遠（和 RegionStreets 一樣）
 
 /** 回傳 { walls(i, j)：這一格和旁邊一點點的牆，每個方塊 7 個數字（格子座標）、forget()：這一批做完，記憶體還回去 } */
-export async function wallMaker(dir, man) {
+export async function wallMaker(dir, man, xinyi = null) {
   const nothing = new Proxy(() => nothing, { get: (_, key) => (key === Symbol.toPrimitive ? () => 0 : nothing), set: () => true, apply: () => nothing });
   globalThis.OffscreenCanvas ??= class {
     getContext() {
@@ -24,7 +24,7 @@ export async function wallMaker(dir, man) {
   };
   await import('../../src/world/region/regionWorker.js');
   const ask = globalThis.self.onmessage;
-  ask({ data: { ...man, type: 'init', only: 'walls', base: `${pathToFileURL(resolve(dir)).href}/`, facade: { columns: 4, rows: 4, bayWidth: 3 }, xinyi: null } });
+  ask({ data: { ...man, type: 'init', only: 'walls', base: `${pathToFileURL(resolve(dir)).href}/`, facade: { columns: 4, rows: 4, bayWidth: 3 }, xinyi } });
   const have = new Set();
   for (let k = 0; k < man.tiles.length; k += 2) have.add(`${man.tiles[k]},${man.tiles[k + 1]}`);
   const done = new Map();
@@ -33,7 +33,7 @@ export async function wallMaker(dir, man) {
     if (!have.has(key)) return null;
     if (!done.has(key)) {
       done.set(key, new Promise((ok, fail) => {
-        waiting.set(key, (m) => (m.type === 'error' ? fail(new Error(`${key} ${m.error}`)) : ok(m.colliders)));
+        waiting.set(key, (m) => (m.type === 'error' ? fail(new Error(`${key} ${m.error}`)) : ok(m)));
         ask({ data: { type: 'load', i, j } });
       }));
     }
@@ -44,12 +44,13 @@ export async function wallMaker(dir, man) {
   const touchesCore = (i, j) => (i + 1) * size > c.minX && i * size < c.maxX && (j + 1) * size > c.minZ && j * size < c.maxZ;
   return {
     touchesCore,
+    tile, // 整格的結果（橋面、地形、隧道、道路；bumps.mjs 用）
     async walls(i, j) {
       const out = [];
       for (let dj = -1; dj <= 1; dj++) {
         for (let di = -1; di <= 1; di++) {
           if (touchesCore(i + di, j + dj)) continue;
-          const b = await tile(i + di, j + dj);
+          const b = (await tile(i + di, j + dj))?.colliders;
           for (let k = 0; b && k < b.length; k += 7) {
             if (b[k + 3] < 0) continue; // 隧道的天花板
             const x = b[k] + di * size;

@@ -310,9 +310,10 @@ function buildCut(shape, ctx) {
       const b = at(k, W * s);
       const g = sample(b[0], b[1]);
       const depth = g - h[k];
-      const top = tight[side][k] === 1 ? h[k] + MEDIAN : Math.max(g, h[k]) + CURB + (PARAPET - CURB) * clamp((depth - 0.2) / 0.4, 0, 1);
+      const rail = r.trench === true && depth < -0.3; // 路堤下坡的那一邊：外面比較低，要有護欄
+      const top = tight[side][k] === 1 ? h[k] + MEDIAN : Math.max(g, h[k]) + CURB + (PARAPET - CURB) * (rail ? 1 : clamp((depth - 0.2) / 0.4, 0, 1));
       const t = tight[side][k] === 2 ? 0.06 : (W - w) / 2;
-      row.push({ a, b, g, top, block: tight[side][k] || depth > 0.3, t, mid: at(k, (w + t) * s) });
+      row.push({ a, b, g, top, block: tight[side][k] || depth > 0.3 || rail, t, mid: at(k, (w + t) * s) });
     }
     for (let k = 0; k < n - 1; k++) {
       if (none[side][k]) continue;
@@ -454,7 +455,7 @@ function roofShell(shape, ctx, exposed) {
     const ra = at(k, -W);
     const rb = at(k + 1, -W);
     slab(concrete, la, R(k), lb, R(k + 1), rb, R(k + 1), ra, R(k), f.s[k], f.s[k + 1]);
-    ctx.decks.push(p[k * 2], p[k * 2 + 1], p[k * 2 + 2], p[k * 2 + 3], R(k), R(k + 1), W);
+    ctx.decks.push(p[k * 2], p[k * 2 + 1], p[k * 2 + 2], p[k * 2 + 3], R(k), R(k + 1), W, 0, 1, 1); // 見 DECK_STRIDE
     for (const [a, b, s] of [[la, lb, 1], [ra, rb, -1]]) {
       const ga = sample(a[0], a[1]);
       const gb = sample(b[0], b[1]);

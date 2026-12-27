@@ -107,7 +107,7 @@ export class Navigation {
     if (!region?.ready || !car) return 0;
     const { x, y, z } = car.position;
     if (region.tunnels.tubeAt(x, y + 0.5, z) !== null) return -1;
-    const above = y - region.terrainAt(x, z);
+    const above = y - Math.max(region.terrainAt(x, z), region.deckAt(x, z, -Infinity)); // 隧道口外面的路堤算是地面
     return above > 2.5 ? 1 : above < -2 ? -1 : 0;
   }
 

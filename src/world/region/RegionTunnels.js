@@ -1,4 +1,5 @@
 import { CanvasTexture, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, RepeatWrapping, SRGBColorSpace } from 'three';
+import { SurfacePick, tunnelFloor } from './deckSurface.js';
 import { geometryOf } from './regionGeometry.js';
 import { FloorIndex, FLOOR_STRIDE, ROOF } from './tunnelShape.js';
 
@@ -12,6 +13,8 @@ import { FloorIndex, FLOOR_STRIDE, ROOF } from './tunnelShape.js';
  */
 const EDGE = 15; // 隧道可能伸到隔壁那一格多遠（公尺）
 const DAY_EXPOSURE = 0.6; // DayNight.js 中午的曝光
+const _open = new SurfacePick();
+const _inside = new SurfacePick();
 
 export class RegionTunnels {
   constructor(region) {
@@ -94,21 +97,21 @@ export class RegionTunnels {
   /** 這一點的「地面」：ground 是原本的地形 */
   heightAt(x, z, maxTop, ground) {
     if (!this.tiles.size) return ground;
-    let open = -Infinity;
-    let inside = -Infinity;
+    _open.reset();
+    _inside.reset();
     let roof = -Infinity;
     this._around(x, z, EDGE, ({ index }) =>
-      index.each(x, z, (h, clear) => {
-        if (clear === 0) open = Math.max(open, h);
+      index.each(x, z, (h, clear, k, t, edge, outside) => {
+        if (clear === 0) _open.add(outside ? Math.min(h, ground) : h, edge); // 洞口外面：地面比較低就是地面，不要多出一階
         else {
           const high = Math.abs(clear); // 負的：頂露在外面，地面也挖開了
-          if (maxTop >= h - 0.5 && maxTop < h + high + 0.3 && (clear < 0 || maxTop < ground - 0.3)) inside = Math.max(inside, h);
+          if (maxTop >= h - 0.5 && maxTop < h + high + 0.3 && (clear < 0 || maxTop < ground - 0.3)) _inside.add(h, edge);
           else if (clear < 0) roof = Math.max(roof, h + high + ROOF);
         }
       }),
     );
-    if (inside > -Infinity) return inside;
-    if (open > -Infinity) return open;
+    const floor = tunnelFloor(_inside, _open);
+    if (floor > -Infinity) return floor;
     return roof > -Infinity ? Math.min(ground, roof) : ground;
   }
 
