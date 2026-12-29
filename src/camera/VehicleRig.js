@@ -47,6 +47,7 @@ export class VehicleRig {
     this._pivotY = null;
     this._fov = this.baseFov;
     this._shake = 0;
+    this._surge = 0;
   }
 
   /** 滑鼠移動 → 轉頭看四周 */
@@ -72,8 +73,11 @@ export class VehicleRig {
 
     // 撞擊時鏡頭震動
     this._shake = Math.max(damp(this._shake, 0, 5, dt), clamp(vehicle.impact / 12, 0, 1));
-    const shakeX = Math.sin(this._time * 61) * 0.12 * this._shake;
-    const shakeY = Math.sin(this._time * 47 + 1.3) * 0.1 * this._shake;
+    // [畫面] 高速時輕微的路面震動；加速時車子往前衝、煞車時鏡頭靠近
+    const rush = smoothstep(33, 70, absSpeed) * 0.05;
+    const shakeX = Math.sin(this._time * 61) * 0.12 * this._shake + Math.sin(this._time * 37) * Math.sin(this._time * 23) * 0.35 * rush;
+    const shakeY = Math.sin(this._time * 47 + 1.3) * 0.1 * this._shake + Math.sin(this._time * 43) * Math.sin(this._time * 29) * 0.6 * rush;
+    this._surge = damp(this._surge, clamp(vehicle.longAccel * 0.07 * Math.sign(speed || 1), -0.7, 0.7), 4, dt);
 
     if (mode === 'first') this._updateDriverView(vehicle, shakeX, shakeY);
     else this._updateChaseView(dt, vehicle, absSpeed, shakeX, shakeY);
@@ -109,7 +113,7 @@ export class VehicleRig {
     this._pivotY = this._pivotY === null || Math.abs(targetPivot - this._pivotY) > 3 ? targetPivot : damp(this._pivotY, targetPivot, 10, dt);
     const pivotY = this._pivotY;
 
-    const wanted = this.distance * scale + Math.min(absSpeed * this.speedPullback, 2.5);
+    const wanted = this.distance * scale + Math.min(absSpeed * this.speedPullback, 2.5) + this._surge;
     const cosPitch = Math.cos(pitch);
     const backX = Math.sin(yaw) * cosPitch;
     const backY = -Math.sin(pitch);

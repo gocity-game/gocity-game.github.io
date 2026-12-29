@@ -579,6 +579,7 @@ export function seatAvatarInPlane(avatar, matrix, seat, pose) {
     elbows: [ch.leftArm.elbow, ch.rightArm.elbow],
     body: ch.body,
     torso: ch.torso,
+    owner: ch,
   };
   _v.copy(seat).applyMatrix4(matrix);
   ch.root.position.copy(_v);

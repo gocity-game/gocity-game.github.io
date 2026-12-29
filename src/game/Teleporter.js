@@ -19,6 +19,7 @@ import {
 } from 'three';
 import { applyPose, pose } from '../player/Poses.js';
 import { clamp, smoothstep } from '../utils/math.js';
+import { teleportLost } from './mapTrouble.js';
 import '../ui/teleport.css';
 
 /**
@@ -29,6 +30,7 @@ import '../ui/teleport.css';
  *   warp   整個畫面變成往前飛的星光隧道；畫面全部蓋住的時候才搬移玩家
  *   arrive 目的地的陣法亮起來，角色從光柱裡慢慢出現，光圈往外擴散
  * [北台灣] 目的地還沒載入（信義區外面很遠的地方）：先搬過去，星光隧道多飛一下，等那裡的地形、建築、街道都放好了才找空地站。
+ *          那裡的地圖下載不到：回到原來的地方，不會掉在什麼都沒有的平地上。
  * 開車、坐車時：陣法畫在車子下面，人傳走，車子留在原地。
  * 被通緝、坐牢時也可以用：陣法還在展開（cast）時被警察抓到就失敗；從牢房傳走算逃獄（Jail.escape）。
  * 動畫中 Game._busy = true：角色不能動、按鍵不觸發、不會被車撞。
@@ -47,6 +49,7 @@ const ROAD_SEARCH = 14; // 這麼近有路外的空地就不站在車道上
 const WIDE_SEARCH = 900; // [北台灣] 點在河、湖、很大的廠房裡面：往外找多遠
 const LOAD_WAIT = 25; // [北台灣] 目的地最多等幾秒載入
 const LOAD_NOTE = 4; // 等這麼久就告訴玩家還在載入
+const GIVE_UP = 8; // [北台灣] 目的地試了好幾次都下載不到：過這麼久就不等了（秒）
 
 const FLOAT_POSE = pose({ hipL: 0.12, hipR: -0.05, kneeL: -0.3, kneeR: -0.15, armL: 0.1, armR: 0.1, outL: 0.75, outR: 0.75, elbowL: 0.25, elbowR: 0.25, y: 0.92 });
 
@@ -93,7 +96,7 @@ export class Teleporter {
     if (why) return no(why);
     if (game._busy) return false;
     const { region } = game.world;
-    const far = Boolean(region?.ready) && !region.settledAt(x, z);
+    const far = Boolean(region?.ready) && (!region.settledAt(x, z) || region.missingAt(x, z) !== null);
     if (far && region.isSea(x, z)) return no('那裡是海，換個位置試試');
     const spot = far ? { x, y: game.world.groundHeightAt(x, z), z } : this.findSpot(x, z, { gap });
     if (!spot) return no('那附近沒有可以站的地方，換個位置試試');
@@ -105,6 +108,7 @@ export class Teleporter {
     this._swapped = false;
     this._landed = false;
     this._wait = 0;
+    this._from = null; // [北台灣] 原來的地方：目的地下載不到就回來
     this._escaped = false;
     this._scale = game.character.root.scale.clone();
     this._yaw = game.player.yaw;
@@ -158,8 +162,9 @@ export class Teleporter {
         this.phase = 'arrive';
         this.timer = 0;
         game.audio?.teleport?.('arrive');
-        const { name } = this.target;
-        if (this._escaped) game.hud.showToast('你逃獄了！警察正在追捕你，被抓回去要關更久', 4600); // [逃獄]
+        const { name, back } = this.target;
+        if (back) game.hud.showToast(teleportLost(back, game.world.region.offline), 6000);
+        else if (this._escaped) game.hud.showToast('你逃獄了！警察正在追捕你，被抓回去要關更久', 4600); // [逃獄]
         else game.hud.showToast(name ? `傳送到了：${name}` : '傳送成功', 2600);
       }
     }
@@ -262,6 +267,7 @@ export class Teleporter {
   _swap() {
     const { game, target } = this;
     this._swapped = true;
+    this._from = { ...game._worldPosition(), exact: game.mode !== 'driving' && !game.interiors.active };
     this._fx.group.removeFromParent(); // 離開室內時房間會拆掉，先拿出來
     if (game.mode === 'driving') {
       this._yaw = game.vehicle.yaw;
@@ -284,14 +290,29 @@ export class Teleporter {
     const { region } = game.world;
     const before = this._wait;
     this._wait += dt;
-    if (dt > 0 && (region.settledAt(target.x, target.z) || this._wait > LOAD_WAIT)) {
+    const missing = region.missingAt(target.x, target.z);
+    const enough = this._wait > LOAD_WAIT || (missing === 'failed' && this._wait > GIVE_UP);
+    // 回到原來的地方：腳下的地形、房子好了就行，不用等行道樹、標線
+    if (dt > 0 && (enough || region.settledAt(target.x, target.z, target.back ? { streets: null } : {}))) {
       const { gap } = target;
+      if (target.back) {
+        if (!target.exact) Object.assign(target, this.findSpot(target.x, target.z) ?? { y: game.world.groundHeightAt(target.x, target.z) });
+        return this._land();
+      }
+      if (missing && !region.inCore(target.x, target.z)) return this._goBack(missing); // 信義區一直都在，缺的只有高架道路
       const spot = this.findSpot(target.x, target.z, { gap }) ?? this.findSpot(target.x, target.z, { gap, search: WIDE_SEARCH });
       Object.assign(target, spot ?? { y: game.world.groundHeightAt(target.x, target.z) });
       return this._land();
     }
     if (before < LOAD_NOTE && this._wait >= LOAD_NOTE) game.hud.showToast('那裡的地圖還在載入，再等一下…', 4000);
     game._placePlayer({ x: target.x, y: game.world.groundHeightAt(target.x, target.z), z: target.z, yaw: this._yaw });
+  }
+
+  /** [北台灣] 目的地的地圖拿不到（missing：為什麼）：回到原來的地方，那裡的地圖還留在記憶體，很快就放好了 */
+  _goBack(missing) {
+    this.target = { ...this._from, back: missing };
+    this._wait = 0;
+    this._hold(0);
   }
 
   /** 在目的地站好 */

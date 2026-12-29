@@ -92,4 +92,5 @@ export function applyPose(rig, p) {
   rig.elbows[1].rotation.x = p.elbowR;
   rig.body.position.y = p.y;
   rig.torso.rotation.set(p.lean, p.twist, 0);
+  rig.owner?.settle?.(p); // [主角模型] 主角多出來的關節（手腕、手指、腳踝、脖子…）跟著擺好
 }

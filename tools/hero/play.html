@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>主角動作預覽</title>
+<style>body{margin:0;overflow:hidden}canvas{display:block}</style>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { HeroCharacter } from '/src/player/hero/HeroCharacter.js';
+import { CharacterModel } from '/src/player/CharacterModel.js';
+import * as POSES from '/src/player/Poses.js';
+import { lookColors, OUTFITS } from '/src/game/Outfits.js';
+const r=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});r.toneMapping=THREE.ACESFilmicToneMapping;r.shadowMap.enabled=true;document.body.append(r.domElement);
+const s=new THREE.Scene();s.background=new THREE.Color('#7b8491');s.environment=new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(),.04).texture;s.environmentIntensity=.6;
+const k=new THREE.DirectionalLight('#fff3e2',3);k.castShadow=true;k.shadow.mapSize.set(2048,2048);Object.assign(k.shadow.camera,{left:-1.5,right:1.5,top:1.5,bottom:-1.5});k.shadow.bias=-.0004;k.shadow.normalBias=.01;s.add(k,k.target);
+const grid=new THREE.GridHelper(400,800,'#444','#666');s.add(grid);const g=new THREE.Mesh(new THREE.PlaneGeometry(400,400).rotateX(-Math.PI/2),new THREE.MeshStandardMaterial({color:'#6d7178',roughness:.8}));g.position.y=-.002;g.receiveShadow=true;s.add(g);
+const cam=new THREE.PerspectiveCamera(30,1,.02,900);
+const mk=()=>({position:new THREE.Vector3(),velocity:new THREE.Vector3(),moveDirection:new THREE.Vector3(),hasMoveInput:false,onGround:true});
+const h=new HeroCharacter();s.add(h.root);const old=new CharacterModel();old.root.visible=false;s.add(old.root);
+const rig=c=>({hips:[c.leftLeg.hip,c.rightLeg.hip],knees:[c.leftLeg.knee,c.rightLeg.knee],shoulders:[c.leftArm.shoulder,c.rightArm.shoulder],elbows:[c.leftArm.elbow,c.rightArm.elbow],body:c.body,torso:c.torso,owner:c});
+window.P={THREE,s,cam,r,h,old,p:mk(),POSES,lookColors,OUTFITS,rig,
+ run(t,v=[0,0,0],f=null){const dt=1/60;for(let i=0;i<t*60;i++){const p=this.p;p.velocity.set(...v);p.hasMoveInput=Math.hypot(v[0],v[2])>.1;p.moveDirection.set(v[0],0,v[2]).normalize();f?.(p,i*dt);p.position.addScaledVector(p.velocity,dt);h.update(dt,p)}},
+ pose(p){POSES.applyPose(rig(h),{...POSES.STAND,...p});POSES.applyPose(rig(old),{...POSES.STAND,...p});old.root.position.copy(h.root.position);old.root.rotation.copy(h.root.rotation)},
+ /** 分格：每一格先做 fn，再畫 [yaw,h,d,fov] */
+ sheet(cells,cols=cells.length){const rows=Math.ceil(cells.length/cols),w=innerWidth/cols,H=innerHeight/rows;r.setSize(innerWidth,innerHeight);r.setScissorTest(true);cells.forEach(([v,fn],i)=>{fn?.();const o=h.root.position;k.target.position.set(o.x,o.y+1,o.z);k.position.set(o.x+1.5,o.y+4,o.z-3);const[yaw,y,d,fov=30,x=0]=v;cam.fov=fov;cam.aspect=w/H;const cx=o.x+x*Math.cos(yaw),cz=o.z+x*Math.sin(yaw);cam.position.set(cx+Math.sin(yaw)*d,o.y+y,cz-Math.cos(yaw)*d);cam.lookAt(cx,o.y+y,cz);cam.updateProjectionMatrix();const X=(i%cols)*w,Y=innerHeight-H*(1+Math.floor(i/cols));r.setViewport(X,Y,w,H);r.setScissor(X,Y,w,H);r.render(s,cam)});r.setScissorTest(false)}};
+h.ready.then(ok=>{P.ok=ok;document.title='ready'});
+</script>

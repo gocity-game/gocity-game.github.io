@@ -7,15 +7,14 @@ import {
   COLORS,
   archBottom,
   archStations,
-  headlight,
   makeStations,
   newParts,
   plate,
   rectX,
   rectZ,
   roundIn,
-  taillight,
 } from './common.js';
+import { bendEnds, slimHeadlight, subdivide, tailBar } from './noseShape.js';
 
 /**
  * 小客車的車身輪廓（小貨車的駕駛室也用這一套）。
@@ -454,17 +453,20 @@ function frontFascia(profile, parts, plateKey) {
   const wF = profile.halfW(zF);
   const z = zF - 0.003;
   rectZ(parts.trim, 0, fb + fh * 0.06, wF * 2 - 0.12, fh * 0.12, z, -1, COLORS.black);
-  rectZ(parts.trim, 0, fb + fh * 0.25, wF * 1.15, fh * 0.2, z, -1, COLORS.grille);
-  rectZ(parts.trim, 0, fb + fh * 0.6, wF * 0.82, fh * 0.28, z, -1, COLORS.grille);
-  for (let k = 0; k < 3; k++) rectZ(parts.trim, 0, fb + fh * (0.5 + k * 0.09), wF * 0.78, fh * 0.025, z - 0.003, -1, COLORS.slat);
-  rectZ(parts.glass, 0, fb + fh * 0.755, wF * 0.84, fh * 0.03, z - 0.002, -1, COLORS.chrome);
+  // 下方梯形的進氣口（橫的格柵）、兩側導風口、上面一條細長的亮黑飾條
+  const intake = (y0, y1, w0, w1) => [[-w0, y0, z], [w0, y0, z], [w1, y1, z], [-w1, y1, z]];
+  parts.trim.face(intake(fb + fh * 0.13, fb + fh * 0.5, wF * 0.66, wF * 0.56), [0, 0, -1], COLORS.grille);
+  for (let k = 0; k < 4; k++) rectZ(parts.trim, 0, fb + fh * (0.19 + k * 0.085), wF * (1.24 - k * 0.05), fh * 0.022, z - 0.003, -1, COLORS.slat);
+  for (const side of [1, -1]) rectZ(parts.trim, side * wF * 0.84, fb + fh * 0.27, wF * 0.13, fh * 0.26, z, -1, COLORS.gloss);
+  rectZ(parts.trim, 0, fb + fh * 0.76, wF * 1.05, fh * 0.07, z, -1, COLORS.gloss);
+  rectZ(parts.glass, 0, fb + fh * 0.76, 0.12, fh * 0.05, z - 0.003, -1, COLORS.chrome);
   const hw = Math.min(0.4, wF * 0.42);
-  const hh = Math.min(0.13, fh * 0.24);
+  const hh = Math.min(0.12, fh * 0.22);
   for (const side of [1, -1]) {
-    headlight(parts, side * (wF - hw / 2 - 0.04), fb + fh * 0.8, hw, hh, z - 0.001, -1);
-    rectZ(parts.glass, side * (wF - 0.16), fb + fh * 0.25, 0.09, 0.05, z - 0.004, -1, COLORS.lens);
+    slimHeadlight(parts, side, side * (wF - hw / 2 - 0.02), fb + fh * 0.79, hw, hh, z - 0.001);
+    rectZ(parts.glass, side * wF * 0.84, fb + fh * 0.2, 0.06, 0.03, z - 0.004, -1, COLORS.lens);
   }
-  plate(parts, plateKey, 0, fb + fh * 0.25, z - 0.006, -1);
+  plate(parts, plateKey, 0, fb + fh * 0.31, z - 0.007, -1);
 }
 
 /** 車尾：保險桿、反光片、尾燈、車牌、排氣管 */
@@ -476,12 +478,11 @@ function rearFascia(profile, parts, plateKey, exhaust) {
   const wR = profile.halfW(zR);
   const z = zR + 0.003;
   rectZ(parts.trim, 0, rb + rh * 0.08, wR * 2 - 0.1, rh * 0.16, z, 1, COLORS.black);
-  const tw = Math.min(0.36, wR * 0.42);
   const th = Math.min(0.14, rh * 0.28);
   for (const side of [1, -1]) {
     rectZ(parts.trim, side * (wR - 0.12), rb + rh * 0.2, 0.12, 0.03, z + 0.002, 1, COLORS.reflector);
-    taillight(parts, side * (wR - tw / 2 - 0.03), rt - th / 2 - 0.035, tw, th, z, -side, 1);
   }
+  tailBar(parts, wR - 0.02, rt - th / 2 - 0.06, th, z);
   plate(parts, plateKey, 0, rb + rh * 0.45, z + 0.001, 1);
   for (let k = 0; k < exhaust; k++) {
     const x = (k === 0 ? 1 : -1) * wR * 0.55;
@@ -572,6 +573,10 @@ export function buildCar(spec) {
     }
   }
   if (spec.taxiSign) taxiSign(profile, parts);
+
+  // [畫面] 車頭車尾彎成有弧度的
+  for (const builder of Object.values(parts)) subdivide(builder);
+  bendEnds(profile, parts);
 
   const wheels = [];
   for (const z of profile.axles) {

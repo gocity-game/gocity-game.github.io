@@ -1,18 +1,21 @@
 import {
-  AdditiveBlending,
   BufferGeometry,
   CanvasTexture,
   Color,
+  CustomBlending,
   DynamicDrawUsage,
   Euler,
   Float32BufferAttribute,
   InstancedMesh,
   Matrix4,
   MeshBasicMaterial,
+  OneFactor,
   PointLight,
   Quaternion,
   SpotLight,
+  SrcAlphaFactor,
   Vector3,
+  ZeroFactor,
 } from 'three';
 import { clamp, smoothstep } from '../utils/math.js';
 import { RegionLamps } from './region/RegionLamps.js';
@@ -127,7 +130,12 @@ const additive = (map, color) =>
     color,
     transparent: true,
     opacity: 0,
-    blending: AdditiveBlending,
+    // [畫面] 疊加的光不要改到 alpha（那裡存地面多濕，倒影要用）
+    blending: CustomBlending,
+    blendSrc: SrcAlphaFactor,
+    blendDst: OneFactor,
+    blendSrcAlpha: ZeroFactor,
+    blendDstAlpha: OneFactor,
     depthWrite: false,
     // 要比路面（-4）、人行道（-5）、標線（-6）更前面，不然從遠一點的地方看，光會被路面蓋住
     polygonOffset: true,
@@ -154,7 +162,7 @@ export class NightLights {
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, 128, 128);
     });
-    this.poolMaterial = additive(poolTexture, '#ffc77d');
+    this.poolMaterial = additive(poolTexture, '#ffbf7a');
     // 人行道上的路燈（光圈分人行道、馬路兩塊）；高架橋上的路燈（光圈只有路面一塊）
     const sidewalkLights = streetLights.filter((light) => !light.deck);
     const deckLights = streetLights.filter((light) => light.deck);
@@ -237,8 +245,8 @@ export class NightLights {
     this.region?.show(on);
     if (on && this.region) this.region.frame++;
     this.beams.visible = on;
-    this.poolMaterial.opacity = lights * (0.72 + wetness * 0.3); // [夜間道路] 0.55 → 0.72
-    this.beamMaterial.opacity = lights * (0.75 + wetness * 0.3); // [夜間道路] 0.6 → 0.75
+    this.poolMaterial.opacity = lights * (0.32 - wetness * 0.14); // [畫面] HDR：濕的路面不太散射光，主要靠倒影
+    this.beamMaterial.opacity = lights * (0.32 - wetness * 0.12); // [畫面]
     // [北台灣隧道] 在隧道裡：真的光源換成隧道的燈（白天也亮）。進出洞口時先暗下來、換好再亮起來
     const tunnels = this.region?.region.tunnels;
     const inside = Boolean(tunnels) && tunnels.tubeAt(player.x, player.y + 0.3, player.z) !== null;
@@ -309,6 +317,29 @@ export class NightLights {
     const near = this._nearHead;
     const dist = this._nearDist;
     const keep = LAMP_LIGHTS + 1;
+    this._findNear(focus, keep, near, dist, tunnels, 120);
+    const fadeEnd = Math.sqrt(dist[keep - 1]);
+    this._placeLamps(lights, near, dist, fadeEnd);
+  }
+
+  /** [畫面] 鏡頭附近的路燈（後製的霧光用）：寫進 out（Vector4：位置、亮度），回傳幾盞 */
+  fogLamps(focus, out) {
+    const n = out.length;
+    this._fogHead ??= new Float32Array((n + 1) * 3);
+    this._fogDist ??= new Float32Array(n + 1);
+    this._findNear(focus, n + 1, this._fogHead, this._fogDist, this._inTunnel ? this.region.region.tunnels : null, 170);
+    const end = Math.min(170, Math.sqrt(this._fogDist[n]));
+    let count = 0;
+    for (let k = 0; k < n; k++) {
+      const d = Math.sqrt(this._fogDist[k]);
+      if (d >= end) break;
+      out[count++].set(this._fogHead[k * 3], this._fogHead[k * 3 + 1], this._fogHead[k * 3 + 2], 1 - smoothstep(end * 0.6, end, d));
+    }
+    return count;
+  }
+
+  /** 最近的 keep 盞路燈，由近到遠（dist 是距離平方） */
+  _findNear(focus, keep, near, dist, tunnels, reach) {
     dist.fill(Infinity);
     const visit = (heads) => {
       for (let i = 0, n = heads.length; i < n; i += 3) {
@@ -331,9 +362,12 @@ export class NightLights {
     if (tunnels) tunnels.lampsNear(focus.x, focus.z, 60, visit);
     else {
       visit(this._lampHeads);
-      this.region?.near(focus.x, focus.z, 120, visit);
+      this.region?.near(focus.x, focus.z, reach, visit);
     }
-    const fadeEnd = Math.sqrt(dist[keep - 1]);
+  }
+
+  _placeLamps(lights, near, dist, fadeEnd) {
+    const { lampLights } = this;
     for (let k = 0; k < LAMP_LIGHTS; k++) {
       const light = lampLights[k];
       if (dist[k] === Infinity) {

@@ -16,6 +16,7 @@ import {
   ShaderChunk,
   Vector2,
 } from 'three';
+import { useSleeve } from '../../player/hero/sleeve.js'; // [主角模型]
 
 /**
  * 超跑的材質與貼圖：全部用程式即時畫出來（不下載任何圖檔）。
@@ -453,7 +454,7 @@ function cabin(material, key) {
 
 // ---------------------------------------------------------------------------
 
-export const PAINT_COLOR = '#78c11f'; // 亮黃綠色珍珠漆（照片裡的那種螳螂綠）
+export const PAINT_COLOR = '#55c212'; // 亮黃綠色珍珠漆（照片裡的那種螳螂綠）
 export const STITCH_COLOR = '#7fcf2a'; // 內裝的綠色縫線
 
 /**
@@ -566,7 +567,7 @@ export function createSvjMaterials() {
     titanium: new MeshStandardMaterial({ name: 'SvjTitanium', color: '#8a8780', metalness: 1, roughness: 0.28 }),
     exhaustInner: new MeshStandardMaterial({ name: 'SvjExhaustInner', color: '#1a1512', metalness: 0.8, roughness: 0.55 }),
     rim: new MeshPhysicalMaterial({ name: 'SvjRim', color: '#1a1c1f', metalness: 0.75, roughness: 0.3, clearcoat: 0.6, clearcoatRoughness: 0.1 }),
-    rimLip: new MeshStandardMaterial({ name: 'SvjRimLip', color: '#c9ced3', metalness: 1, roughness: 0.2 }),
+    rimLip: new MeshStandardMaterial({ name: 'SvjRimLip', color: '#2b2e32', metalness: 0.9, roughness: 0.25 }),
     tire: new MeshStandardMaterial({ name: 'SvjTire', color: '#151617', roughness: 0.9, metalness: 0, normalMap: treadN }),
     sidewall: new MeshStandardMaterial({ name: 'SvjSidewall', map: sidewallTexture('355/25 ZR21'), roughness: 0.86, metalness: 0 }),
     sidewallFront: new MeshStandardMaterial({ name: 'SvjSidewallFront', map: sidewallTexture('255/30 ZR20'), roughness: 0.86, metalness: 0 }),
@@ -613,7 +614,7 @@ export function createSvjMaterials() {
     redCover: cabin(new MeshPhysicalMaterial({ name: 'SvjStartCover', color: '#c3141b', roughness: 0.25, metalness: 0.2, clearcoat: 1, ...inside }), 'red'),
     // 駕駛的手和袖子（駕駛座視角，Cockpit.js 用）：顏色和一般車一樣，但這台車的車內補光比較亮，所以調暗一點
     skin: cabin(new MeshStandardMaterial({ name: 'SvjDriverSkin', color: new Color('#e2b48d').multiplyScalar(0.7), roughness: 0.7, envMapIntensity: 0.5, ...inside }), 'skin'),
-    sleeve: cabin(new MeshStandardMaterial({ name: 'SvjDriverSleeve', color: new Color('#e8613c').multiplyScalar(0.7), roughness: 0.85, envMapIntensity: 0.5, ...inside }), 'sleeve'),
+    sleeve: useSleeve(cabin(new MeshStandardMaterial({ name: 'SvjDriverSleeve', roughness: 0.85, envMapIntensity: 0.5, ...inside }), 'sleeve'), true),
     button: cabin(new MeshStandardMaterial({ name: 'SvjButton', color: '#35373b', roughness: 0.4, metalness: 0.2, ...inside }), 'button'),
     // 開關、按鍵上會亮的小燈
     glowGreen: new MeshBasicMaterial({ name: 'SvjGlowGreen', color: '#59d43a', toneMapped: false }),

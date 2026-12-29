@@ -30,11 +30,13 @@ function surfaceStrip(builder, key, path, width, lift, samples = 24) {
 }
 
 /** 車身表面上一塊曲面（燈罩用）：z 從 z0 到 z1、u 從 u0 到 u1，往外抬高 lift */
-function surfacePatch(builder, key, z0, z1, u0, u1, lift, nz = 16, nu = 10) {
+function surfacePatch(builder, key, z0, z1, lo, hi, lift, nz = 16, nu = 10) {
   const grid = [];
   for (let a = 0; a <= nz; a++) {
     const row = [];
     const z = z0 + ((z1 - z0) * a) / nz;
+    const u0 = lo(z);
+    const u1 = hi(z);
     for (let b = 0; b <= nu; b++) {
       const u = u0 + ((u1 - u0) * b) / nu;
       const n = surfaceNormal(z, u);
@@ -80,37 +82,42 @@ export function buildLights(builder) {
   // ======== 頭燈（右邊做好再鏡射到左邊） ========
   const m0 = builder.mark();
   const [z0, z1] = HEADLIGHT;
-  surfacePatch(builder, 'lens', z0 + 0.002, z1 - 0.002, 7.05, 9.95, 0.004, 18, 12);
+  // 燈的形狀：前端高、往後往內收成一個角（燈殼和燈罩同一個形狀）
+  const t = (z) => (z - z0) / (z1 - z0);
+  const lo = (z) => 10.5 - 2.7 * Math.min(1, t(z) * 1.25);
+  const hi = (z) => 12.35 - 2.2 * t(z) ** 1.5;
+  surfacePatch(builder, 'lampHousing', z0, z1, lo, hi, 0.002, 18, 12);
+  surfacePatch(builder, 'lens', z0 + 0.002, z1 - 0.002, lo, hi, 0.007, 18, 12);
   // 日行燈：側躺的 Y 字（前端合在一起，往後分成上下兩條）＋往前的一小段
-  surfaceStrip(builder, 'drl', [[z0 + 0.012, 8.55], [-2.405, 8.55]], 0.007, 0.0016, 3);
-  surfaceStrip(builder, 'drl', [[-2.405, 8.55], [-2.3, 9.25], [-2.16, 9.55], [-2.055, 9.62]], 0.007, 0.0016, 20);
-  surfaceStrip(builder, 'drl', [[-2.405, 8.55], [-2.32, 7.75], [-2.2, 7.42], [-2.09, 7.38]], 0.007, 0.0016, 20);
-  // 兩顆投射燈（近光、遠光）
-  projector(builder, -2.255, 8.55, 0.024);
-  projector(builder, -2.155, 8.62, 0.022);
+  surfaceStrip(builder, 'drl', [[z0 + 0.025, 11.7], [z0 + 0.15, 10.9]], 0.011, 0.0045, 6);
+  surfaceStrip(builder, 'drl', [[z0 + 0.15, 10.9], [z0 + 0.25, 10.95], [z0 + 0.4, 10.1]], 0.011, 0.0045, 18);
+  surfaceStrip(builder, 'drl', [[z0 + 0.15, 10.9], [z0 + 0.23, 9.7], [z0 + 0.38, 8.6]], 0.011, 0.0045, 18);
+  projector(builder, z0 + 0.1, 10.7, 0.026);
+  projector(builder, z0 + 0.3, 9.8, 0.026);
   builder.mirrorSince(m0);
   // 方向燈（琥珀色，左右分開）：日行燈下緣旁邊的一條
   const mi = builder.group('indicatorR').count;
-  surfaceStrip(builder, 'indicatorR', [[-2.37, 8.1], [-2.28, 7.62], [-2.14, 7.5]], 0.006, 0.0018, 14);
+  surfaceStrip(builder, 'indicatorR', [[z0 + 0.06, 10.15], [z0 + 0.18, 9.1], [z0 + 0.3, 8.1]], 0.007, 0.0045, 14);
 
   // ======== 尾燈 ========
   const m1 = builder.mark();
   const wr = W(REAR);
-  const zf = REAR + 0.004; // 尾燈框後面的平面
+  const zf = REAR - 0.04; // 燈槽的底
   const bar = (key, a, b, thick = 0.012, height = 0.008) => builder.beam(key, [a[0], a[1], zf + height / 2], [b[0], b[1], zf + height / 2], thick, height, [0, 0, 1]);
   // Y 字形：上面一條橫的、下面一條斜的、中間一條把兩條連起來
-  bar('tail', [0.56, 0.77], [wr - 0.03, 0.77]);
-  bar('tail', [0.6, 0.735], [0.9, 0.615]);
-  bar('tail', [0.7, 0.77], [0.76, 0.672]);
-  // 煞車燈：Y 字裡面的兩條（踩煞車才亮）
-  bar('brake', [0.62, 0.755], [0.9, 0.755], 0.008, 0.006);
-  bar('brake', [0.64, 0.722], [0.88, 0.632], 0.008, 0.006);
+  // 每邊三個側躺的 Y 字
+  for (const x of [0.42, 0.575, 0.73]) {
+    bar('tail', [x, 0.768], [x + 0.055, 0.768], 0.013);
+    bar('tail', [x + 0.055, 0.768], [x + 0.13, 0.805], 0.013);
+    bar('tail', [x + 0.055, 0.768], [x + 0.13, 0.734], 0.013);
+  }
+  bar('brake', [0.4, 0.728], [wr - 0.09, 0.732], 0.008, 0.006);
   // 倒車燈（白）：碳纖維條上
-  bar('reverse', [0.42, 0.388], [0.58, 0.388], 0.016, 0.006);
+  bar('reverse', [0.35, 0.8], [0.41, 0.8], 0.014, 0.006);
   builder.mirrorSince(m1);
   // 後方向燈：外側直的一條
-  builder.beam('indicatorR', [wr - 0.018, 0.635, zf + 0.004], [wr - 0.018, 0.755, zf + 0.004], 0.014, 0.008, [0, 0, 1]);
+  builder.beam('indicatorR', [wr - 0.055, 0.74, zf + 0.004], [wr - 0.055, 0.81, zf + 0.004], 0.014, 0.008, [0, 0, 1]);
   builder.mirrorInto('indicatorR', 'indicatorL', mi);
   // 第三煞車燈：車尾上方中間
-  builder.beam('brake', [-0.24, 0.84, REAR + 0.006], [0.24, 0.84, REAR + 0.006], 0.01, 0.006, [0, 0, 1]);
+  builder.beam('brake', [-0.2, 0.855, REAR + 0.006], [0.2, 0.855, REAR + 0.006], 0.01, 0.006, [0, 0, 1]);
 }

@@ -94,6 +94,7 @@ export class Boarding {
       elbows: [c.leftArm.elbow, c.rightArm.elbow],
       body: c.body,
       torso: c.torso,
+      owner: c,
     };
     this.helmet = new Mesh(bake(part('helmet'), PLAYER_RIDER.helmet), c._material);
     this.helmet.castShadow = true;

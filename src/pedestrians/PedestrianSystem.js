@@ -101,6 +101,7 @@ export class PedestrianSystem {
 
     this._recycleTimer = RECYCLE_INTERVAL;
     this._recycleStart = 0;
+    this.density = 1;
     this._frame = 0;
     this._threats = [];
     this._cars = [];
@@ -749,7 +750,7 @@ export class PedestrianSystem {
     this.view.read(ctx.camera);
     let budget = RECYCLE_BUDGET;
     // [北台灣] 附近還站得下幾個人（人行道很少的地方不要擠一堆人）
-    let space = this._room(focus);
+    let space = Math.min(this._room(focus), Math.round(peds.length * this.density)); // [畫面] 畫質等級：行人密度
     if (space < peds.length) for (const ped of peds) if (ped.active && !ped.act && Math.hypot(ped.position.x - focus.x, ped.position.z - focus.z) < cfg.despawnRadius) space--;
     for (let n = 0; n < peds.length && budget > 0; n++) {
       const ped = peds[(this._recycleStart + n) % peds.length];

@@ -90,6 +90,11 @@ export class Rain {
     this._wind = new Vector2();
   }
 
+  /** [畫面] 畫質等級：只畫一部分雨絲（0～1） */
+  setDetail(share) {
+    this.mesh.geometry.setDrawRange(0, Math.round(DROPS * share) * 2);
+  }
+
   /** amount：雨量 0～1；wind：風（x, z 方向，公尺／秒）；brightness：亮度（晚上雨絲比較暗） */
   update(dt, { camera, amount, wind, brightness }) {
     const u = this.uniforms;

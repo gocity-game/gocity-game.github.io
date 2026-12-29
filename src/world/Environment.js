@@ -1,7 +1,8 @@
-import { DirectionalLight, FogExp2, HemisphereLight, MathUtils, PMREMGenerator, Scene, Vector3 } from 'three';
+import { Color, DirectionalLight, FogExp2, HemisphereLight, MathUtils, PMREMGenerator, Scene, Vector3 } from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 
 const WORLD_UP = new Vector3(0, 1, 0);
+const FAR_SHADOW = 900; // [畫面] 遠處陰影的範圍（公尺）
 
 /**
  * 天空、太陽、環境光與霧。
@@ -35,12 +36,13 @@ export class Environment {
     // 陰天和下雨時讓天空變暗、變灰（原本的天空模型沒有這個功能，所以在著色器最後加一步）
     uniforms.skyDim = { value: 1 };
     uniforms.skyGrey = { value: 0 };
+    uniforms.skyGlow = { value: new Color(0, 0, 0) }; // [畫面] 晚上城市的光映在天空，越靠近地平線越亮
     const material = this.sky.material;
     material.fragmentShader = material.fragmentShader
-      .replace('uniform float cloudElevation;', 'uniform float cloudElevation;\n\t\tuniform float skyDim;\n\t\tuniform float skyGrey;')
+      .replace('uniform float cloudElevation;', 'uniform float cloudElevation;\n\t\tuniform float skyDim;\n\t\tuniform float skyGrey;\n\t\tuniform vec3 skyGlow;')
       .replace(
         'gl_FragColor = vec4( texColor, 1.0 );',
-        'texColor = mix( texColor, vec3( dot( texColor, vec3( 0.3, 0.59, 0.11 ) ) ), skyGrey ) * skyDim;\n\t\t\tgl_FragColor = vec4( texColor, 1.0 );',
+        'texColor = mix( texColor, vec3( dot( texColor, vec3( 0.3, 0.59, 0.11 ) ) ), skyGrey ) * skyDim + skyGlow * ( 0.3 + 1.1 * exp( - max( direction.y, 0.0 ) * 5.0 ) );\n\t\t\tgl_FragColor = vec4( texColor, 1.0 );',
       );
     scene.add(this.sky);
 
@@ -63,6 +65,18 @@ export class Environment {
     shadow.mapSize.set(2048, 2048);
     this.sun.castShadow = true;
     scene.add(this.sun, this.sun.target);
+
+    // [畫面] 遠處的建築陰影：第二張陰影圖，範圍大、偶爾才重畫（farShadow.js 讓近的那張範圍外改用這張）
+    this.farSun = new DirectionalLight('#000000', 0);
+    this.farSun.name = 'FarSun';
+    const far = this.farSun.shadow;
+    Object.assign(far.camera, { left: -FAR_SHADOW, right: FAR_SHADOW, top: FAR_SHADOW, bottom: -FAR_SHADOW, near: 1, far: 3600 });
+    far.bias = -0.0006;
+    far.normalBias = 0.9;
+    far.autoUpdate = false;
+    this._farDirection = new Vector3();
+    this._farCenter = new Vector3(Infinity, 0, 0);
+    scene.add(this.farSun, this.farSun.target);
 
     // 遠方的空氣感（霧）
     scene.fog = new FogExp2(config.fogColor, config.fogDensity);
@@ -118,9 +132,28 @@ export class Environment {
     this.scene.environmentIntensity = this.environmentIntensity;
   }
 
-  setShadows(enabled, mapSize) {
-    this.sun.castShadow = enabled;
+  setShadows(enabled, mapSize, distance = this.shadowDistance, farSize = 0) {
+    // 關掉陰影時，已經編譯過有陰影的材質就不要重編（會卡好幾秒）：只是不再重畫、強度變 0
+    this._shaded ||= enabled;
+    this.sun.castShadow = this._shaded;
     const shadow = this.sun.shadow;
+    shadow.intensity = enabled ? 1 : 0;
+    shadow.autoUpdate = enabled;
+    if (distance !== this.shadowDistance) {
+      this.shadowDistance = distance;
+      Object.assign(shadow.camera, { left: -distance, right: distance, top: distance, bottom: -distance });
+      shadow.camera.updateProjectionMatrix();
+    }
+    const far = this.farSun.shadow;
+    far.intensity = shadow.intensity;
+    this.farSun.visible = this.farSun.castShadow = this._shaded;
+    this._farOn = enabled && farSize > 0;
+    if (farSize > 0 && far.mapSize.x !== farSize) {
+      far.mapSize.set(farSize, farSize);
+      far.map?.dispose();
+      far.map = null;
+    }
+    this._farCenter.x = Infinity; // 下一格重畫遠處的陰影
     if (shadow.mapSize.x !== mapSize) {
       shadow.mapSize.set(mapSize, mapSize);
       if (shadow.map) {
@@ -150,5 +183,14 @@ export class Environment {
 
     this.sun.target.position.copy(this._shadowCenter);
     this.sun.position.copy(this._shadowCenter).addScaledVector(direction, 600);
+
+    // 遠處的陰影：走了 80 公尺、或太陽轉了 0.6 度才重畫
+    if (this._farOn && (this._farCenter.distanceToSquared(focus) > 6400 || !(this._farDirection.dot(direction) > 0.99995))) {
+      this._farCenter.copy(focus);
+      this._farDirection.copy(direction);
+      this.farSun.target.position.copy(focus);
+      this.farSun.position.copy(focus).addScaledVector(direction, 1800);
+      this.farSun.shadow.needsUpdate = true;
+    }
   }
 }

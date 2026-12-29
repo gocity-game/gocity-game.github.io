@@ -1,5 +1,6 @@
-import { add, cross, normalize, scale, sub } from '../svj/geometry.js';
-import { FRONT, HEADLIGHT, REAR, REAR_OPEN, WING_CHORD, WING_SPAN, surfaceNormal, surfacePoint } from './body.js';
+import { add, cross, evalSection, normalize, scale, sub } from '../svj/geometry.js';
+import { insetPath } from '../svj/shape.js';
+import { FRONT, CREASE_ROWS, HEADLIGHT, REAR, REAR_OPEN, WING_CHORD, WING_SPAN, sectionKeys, surfaceNormal, surfacePoint } from './body.js';
 
 /**
  * 車燈：
@@ -110,35 +111,43 @@ function rounded(points, r = 0.04, steps = 5) {
   return out;
 }
 
-/** 尾燈 C 字形的路徑（右邊）：沿著散熱網上緣往外，再沿著外側往下，最後往內彎 */
-export const TAIL_PATH = rounded([
-  [0.16, REAR_OPEN[1] - 0.022],
-  [0.6, REAR_OPEN[1] - 0.022],
-  [0.788, REAR_OPEN[1] - 0.03],
-  [0.79, 0.5],
-  [0.77, REAR_OPEN[0] + 0.035],
-  [0.6, REAR_OPEN[0] + 0.03],
-], 0.06, 8);
+/** 尾燈的路徑（右邊）：沿著車尾外框的內側，從中間往外、往下 */
+export const TAIL_PATH = (() => {
+  const ring = sectionKeys(REAR);
+  const pts = [];
+  for (let u = 14; u >= 2; u -= 0.1) {
+    const p = evalSection(ring, CREASE_ROWS, u);
+    if (p[1] < REAR_OPEN[0] + 0.1) break;
+    pts.push(p);
+  }
+  return insetPath(pts.reverse(), 0.04).reverse();
+})();
 
 export function buildLights(builder) {
   // ---- 頭燈（右邊做好再鏡射；方向燈左右用不同材質）----
   const [hz0, hz1] = HEADLIGHT;
   const marks = builder.mark();
-  // 燈殼的形狀：前端高（u 7.2～9.8）、後端變窄往上收（迴力鏢形）
-  const lower = (z) => 7.15 + 0.9 * ((z - hz0) / (hz1 - hz0)) ** 1.6;
-  const upper = (z) => 9.85 - 0.25 * ((z - hz0) / (hz1 - hz0));
-  surfacePatch(builder, 'lens', hz0 + 0.004, hz1 - 0.006, lower, upper, 0.007, 16, 10);
-  // 上緣的 LED 日行燈：一道彎的細條，後端往下勾
-  surfaceStrip(builder, 'drl', [[hz0 + 0.02, 9.55], [hz0 + 0.12, 9.62], [hz1 - 0.07, 9.5], [hz1 - 0.025, 9.15], [hz1 - 0.03, 8.55]], 0.009, 0.004, 26);
-  // 兩顆 LED 投射燈（近光、遠光）
-  projector(builder, hz0 + 0.11, 8.45, 0.032);
-  projector(builder, hz0 + 0.2, 8.6, 0.028);
-  // 投射燈之間的黑色隔板
-  surfaceStrip(builder, 'lampHousing', [[hz0 + 0.155, 7.6], [hz0 + 0.155, 9.3]], 0.012, 0.003, 6);
+  // 彎月形：前端在車鼻旁邊，沿著葉子板往後往上掃，兩端收尖
+  const T = (z) => (z - hz0) / (hz1 - hz0);
+  const mid = (z) => 10.6 - 2.1 * T(z) + 0.5 * T(z) ** 2;
+  const half = (z) => 0.12 + 0.85 * Math.sin(Math.PI * Math.min(1, T(z) * 0.95 + 0.03)) ** 0.8;
+  const lower = (z) => mid(z) - half(z);
+  const upper = (z) => mid(z) + half(z);
+  surfacePatch(builder, 'lampHousing', hz0, hz1, lower, upper, 0.002, 26, 10);
+  surfacePatch(builder, 'lens', hz0 + 0.002, hz1 - 0.002, lower, upper, 0.008, 26, 10);
+  const along = (k, a = 0.04, b = 0.96, n = 9) => Array.from({ length: n }, (_, i) => {
+    const z = hz0 + (hz1 - hz0) * (a + ((b - a) * i) / (n - 1));
+    return [z, mid(z) + half(z) * k];
+  });
+  // 日行燈：沿著下緣一整條，尾端往上勾
+  surfaceStrip(builder, 'drl', along(-0.72), 0.014, 0.005, 30);
+  surfaceStrip(builder, 'drl', along(0.8, 0.55, 0.97, 5), 0.008, 0.005, 12);
+  projector(builder, hz0 + 0.17, mid(hz0 + 0.17) + 0.15, 0.03);
+  projector(builder, hz0 + 0.27, mid(hz0 + 0.27) + 0.15, 0.027);
   builder.mirrorSince(marks);
   // 下緣的方向燈（琥珀色）
   const indStart = builder.group('indicatorR').count;
-  surfaceStrip(builder, 'indicatorR', [[hz0 + 0.03, 7.42], [hz0 + 0.14, 7.35], [hz1 - 0.08, 7.55]], 0.008, 0.004, 14);
+  surfaceStrip(builder, 'indicatorR', along(-0.35, 0.5, 0.92, 5), 0.007, 0.005, 14);
   builder.mirrorInto('indicatorR', 'indicatorL', indStart);
 
   // ---- 尾燈：C 字形細條（尾燈材質）＋外側那一段（煞車燈材質，煞車時特別亮）----
@@ -146,19 +155,19 @@ export function buildLights(builder) {
   const tailMarks = builder.mark();
   // 燈條後面的黑色燈座
   rearStrip(builder, 'lampHousing', TAIL_PATH, 0.024, zt - 0.003);
-  rearStrip(builder, 'tail', TAIL_PATH, 0.01, zt);
-  const outer = TAIL_PATH.filter(([x, y]) => x > 0.7 && y > 0.45 && y < REAR_OPEN[1] - 0.05);
+  rearStrip(builder, 'tail', TAIL_PATH, 0.014, zt);
+  const outer = TAIL_PATH.filter(([x]) => x > 0.62);
   rearStrip(builder, 'brake', outer.map(([x, y]) => [x - 0.014, y]), 0.008, zt + 0.001);
   // 倒車燈（散熱網下方中間兩顆）
   for (const x of [0.25]) {
-    builder.box('lampHousing', x - 0.035, 0.345, REAR - 0.03, x + 0.035, 0.375, REAR + 0.004);
-    builder.polygon('reverse', [[x - 0.03, 0.35, REAR + 0.006], [x + 0.03, 0.35, REAR + 0.006], [x + 0.03, 0.37, REAR + 0.006], [x - 0.03, 0.37, REAR + 0.006]], [0, 0, 1]);
+    builder.box('lampHousing', x - 0.035, 0.405, REAR - 0.03, x + 0.035, 0.435, REAR + 0.004);
+    builder.polygon('reverse', [[x - 0.03, 0.41, REAR + 0.006], [x + 0.03, 0.41, REAR + 0.006], [x + 0.03, 0.43, REAR + 0.006], [x - 0.03, 0.43, REAR + 0.006]], [0, 0, 1]);
   }
   builder.mirrorSince(tailMarks);
   // 下端往內彎那一段的方向燈
   const rearInd = builder.group('indicatorR').count;
-  const lowerEnd = TAIL_PATH.filter(([x, y]) => y < REAR_OPEN[0] + 0.05);
-  rearStrip(builder, 'indicatorR', lowerEnd.map(([x, y]) => [x, y - 0.012]), 0.008, zt + 0.001);
+  const lowerEnd = TAIL_PATH.filter(([x, y]) => x > 0.6 && y < 0.62);
+  rearStrip(builder, 'indicatorR', lowerEnd.map(([x, y]) => [x - 0.03, y]), 0.008, zt + 0.001);
   builder.mirrorInto('indicatorR', 'indicatorL', rearInd);
 }
 

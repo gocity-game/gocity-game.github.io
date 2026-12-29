@@ -1,3 +1,4 @@
+import { patchFacade } from '../../render/facade.js'; // [畫面]
 import {
   BufferAttribute,
   BufferGeometry,
@@ -26,6 +27,7 @@ import { RegionStreets } from './RegionStreets.js';
 import { RegionTunnels } from './RegionTunnels.js';
 import { RegionWoods } from './RegionWoods.js';
 import { DeckIndex, SurfacePick } from './deckSurface.js';
+import { again, fail, taken, TileWorker } from './TileWorker.js';
 import { freeAfterUpload, geometryOf } from './regionGeometry.js';
 import { SEA_LEVEL } from './regionHeights.js';
 import { fetchBytes } from './tileFormat.js';
@@ -47,6 +49,7 @@ const BAND = 150; // 和 regionWorker.js 一樣：信義區外圍 150 公尺慢�
 const COLLIDE_NEAR = 700; // 離玩家這麼近的格子才放碰撞方塊
 const COLLIDE_FAR = 1150;
 const BOXES_PER_FRAME = 2500;
+const TELL_AGAIN = 60000; // 「網路不穩」最多這麼久說一次（毫秒）
 const _pick = new SurfacePick();
 
 const OV_COLORS = [
@@ -97,9 +100,12 @@ export class RegionWorld {
     this.textureSize = quality === 'low' ? 256 : 512; // 地面的圖（每格 1 公里）
     this.unloadRadius = this.loadRadius + 900;
     this.maxPending = 3;
-    this.tiles = new Map(); // key → { i, j, state, group, heights, boxes, … }
+    this.tiles = new Map(); // key → { i, j, state（loading、ready、failed 讀不到，晚一點再試）, group, heights, boxes, … }
     this.arrived = [];
-    this.pending = 0;
+    this.link = null; // 背景執行緒（TileWorker）
+    this.onTrouble = null; // 附近的地圖載入不了的時候叫一聲（最多一分鐘一次）：(offline 是不是網路的問題) => …
+    this._told = -Infinity;
+    this.offline = true; // 最近一次讀不到是不是網路的問題（不是的話：檔案讀不懂）
     this.boxQueue = [];
     this.ready = false;
     this.group = new Group();
@@ -152,9 +158,6 @@ export class RegionWorld {
     world.root.add(this.group);
 
     // 背景執行緒
-    this.worker = new Worker(new URL('./regionWorker.js', import.meta.url), { type: 'module' });
-    this.worker.onmessage = (event) => this._onMessage(event.data);
-    this.worker.onerror = (event) => console.warn('[北台灣] 背景執行緒錯誤', event.message);
     const { columns, rows, bayWidth } = this._facadeLayout();
     const init = {
       type: 'init',
@@ -173,7 +176,18 @@ export class RegionWorld {
       facade: { columns, rows, bayWidth },
       xinyi: { heights: terrain.heights, segments: terrain.segments, half: terrain.half, cell: terrain.cellSize },
     };
-    this.worker.postMessage(init);
+    this.link = new TileWorker({
+      name: '北台灣',
+      init,
+      open: () => new Worker(new URL('./regionWorker.js', import.meta.url), { type: 'module' }),
+      receive: (msg) => this._onMessage(msg),
+      lost: () => again(this.tiles, 'loading'),
+    });
+    window.addEventListener('online', () => {
+      // 網路回來了：讀不到的格子馬上再試
+      again(this.tiles, 'failed');
+      if (this.streets) again(this.streets.tiles, 'failed');
+    });
     this._attach();
     if (m.street) {
       this.streets = new RegionStreets(this, init, { file: m.street.file, quality: this.quality });
@@ -255,6 +269,7 @@ export class RegionWorld {
         metalness: METALNESS[style],
         vertexColors: true,
       });
+      patchFacade(material, style); // [畫面]
       this.wallMaterials[style] = material;
       world.windowMaterials.push(material); // 晚上窗戶的燈（日夜系統一起調）
     }
@@ -382,9 +397,15 @@ export class RegionWorld {
   }
 
   // ---------------------------------------------------------------------------
+  /** 還有幾格在背景執行緒那裡 */
+  get pending() {
+    return this.link?.pending ?? 0;
+  }
+
   // 每一格畫面：載入近的、拆掉遠的
   update(x, z, y = 0) {
     if (!this.ready) return;
+    this.link.watch();
     this.streets?.update(x, y, z);
     this.woods?.update(x, y, z);
     this.doors?.update(x, z);
@@ -407,22 +428,26 @@ export class RegionWorld {
         const i = ti + di;
         const j = tj + dj;
         const key = tileKey(i, j);
-        if (this.tiles.has(key) || !this.available.has(key)) continue;
+        const old = this.tiles.get(key);
+        if (taken(old) || !this.available.has(key)) continue;
         const d = Math.hypot((i + 0.5) * size - x, (j + 0.5) * size - z);
-        if (d <= R) want.push({ i, j, key, d });
+        if (d <= R) want.push({ i, j, key, d, tries: old?.tries ?? 0 });
       }
     }
     want.sort((a, b) => a.d - b.d);
     for (const w of want) {
       if (this.pending >= this.maxPending) break;
-      this.tiles.set(w.key, { i: w.i, j: w.j, state: 'loading' });
-      this.pending++;
-      this.worker.postMessage({ type: 'load', i: w.i, j: w.j });
+      this.tiles.set(w.key, { i: w.i, j: w.j, state: 'loading', tries: w.tries });
+      this.link.ask({ type: 'load', i: w.i, j: w.j });
     }
     for (const [key, t] of this.tiles) {
       const d = Math.hypot((t.i + 0.5) * size - x, (t.j + 0.5) * size - z);
       if (d > this.unloadRadius && t.state === 'ready') this._unload(key, t);
-      else if (t.state === 'ready') {
+      else if (d > this.unloadRadius) {
+        // 還沒拿到就走遠了：不用再下載，把位置讓給附近的格子
+        if (t.state === 'loading') this.link.tell({ type: 'stop', i: t.i, j: t.j });
+        this.tiles.delete(key);
+      } else if (t.state === 'ready') {
         const near = rectDistance(t.i * size, t.j * size, size, x, z);
         if (near <= COLLIDE_NEAR && !t.boxes) this._queueBoxes(t);
         else if (near > COLLIDE_FAR && t.boxes) this._removeBoxes(t);
@@ -431,18 +456,22 @@ export class RegionWorld {
   }
 
   _onMessage(msg) {
-    if (msg.type === 'error') {
-      this.pending--;
-      this.stats.failed++;
-      console.warn(`[北台灣] 第 ${msg.i},${msg.j} 格讀不到：`, msg.error);
-      const t = this.tiles.get(tileKey(msg.i, msg.j));
-      if (t) t.state = 'failed';
+    if (msg.type === 'tile') {
+      this.arrived.push(msg);
+      again(this.tiles, 'failed'); // 網路通了：剛才讀不到的不用再等
       return;
     }
-    if (msg.type === 'tile') {
-      this.pending--;
-      this.arrived.push(msg);
-    }
+    if (msg.stopped) return; // 走遠了，是我們自己說不要的
+    // 讀不到（多半是網路斷了一下）：等一下再試，不能就這樣空著（高架道路會不見，只剩底下的平面道路）
+    this.stats.failed++;
+    console.warn(`[北台灣] 第 ${msg.i},${msg.j} 格讀不到，等一下再試：`, msg.error);
+    const t = this.tiles.get(tileKey(msg.i, msg.j));
+    if (t?.state !== 'loading') return;
+    fail(t);
+    this.offline = msg.offline;
+    if (performance.now() - this._told < TELL_AGAIN) return;
+    this._told = performance.now();
+    this.onTrouble?.(this.offline);
   }
 
   _place(msg) {
@@ -839,20 +868,27 @@ export class RegionWorld {
   }
 
   /** [傳送陣] (x, z) 附近的地形、建築的牆、街道都放好了，可以找地方站了 */
-  settledAt(x, z, margin = 90) {
-    const { size, streets } = this;
+  settledAt(x, z, { margin = 90, streets = this.streets } = {}) {
+    const { size } = this;
     for (let i = Math.floor((x - margin) / size); i <= Math.floor((x + margin) / size); i++) {
       for (let j = Math.floor((z - margin) / size); j <= Math.floor((z + margin) / size); j++) {
         const key = tileKey(i, j);
         if (!this.available.has(key)) continue; // 海，或整格在信義區裡面
         const t = this.tiles.get(key);
-        if (t?.state === 'failed') continue;
+        if (t?.state === 'failed' && t.tries > 2) continue; // 試了好幾次都讀不到：不等了
         if (t?.state !== 'ready' || !t.boxes || this.boxQueue.some((job) => job.t === t)) return false;
         const street = streets?.tiles.get(key)?.state;
         if (streets && street !== 'ready' && street !== 'failed') return false;
       }
     }
     return true;
+  }
+
+  /** 這一點缺不缺地圖：null 不缺（載入好了，或本來就沒有：海、信義區）、'loading' 還在載入、'failed' 下載不到 */
+  missingAt(x, z) {
+    const key = tileKey(Math.floor(x / this.size), Math.floor(z / this.size));
+    const state = this.available.has(key) ? (this.tiles.get(key)?.state ?? 'loading') : 'ready';
+    return state === 'ready' ? null : state;
   }
 
   /** 某一點有沒有載入細節（給除錯、測試用） */

@@ -34,3 +34,6 @@ data/raw-*/
 
 # 北台灣地圖的工作計畫（本機筆記）
 NORTH_MAP_PLAN.md
+
+# 主角模型的布料模擬暫存（node tools/hero/build.mjs 會自動重做）
+tools/hero/out/

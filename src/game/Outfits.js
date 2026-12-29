@@ -11,7 +11,14 @@ import { wornLook } from './Belongings.js'; // [我的東西]
  * 名稱都是一般的服裝名稱，沒有真實品牌。
  */
 export const OUTFITS = [
-  { id: 'explorer', name: '橘色探險外套', detail: '原本的衣服：橘色外套、深藍褲子', colors: null, starter: true },
+  { id: 'urban', name: '黑色連帽外套＋工裝褲', detail: '主角的招牌穿搭：黑外套、白 T 恤、工裝褲、白球鞋', colors: null, starter: true }, // [主角模型]
+  {
+    id: 'explorer',
+    name: '橘色探險外套',
+    detail: '橘色外套、深藍褲子、背包',
+    colors: { top: 'zip', jacket: '#e8613c', collar: '#f2efe8', pants: '#2c3646', shoes: '#f3f3f0', soles: '#e4e1da', backpack: '#2e4b5a' },
+    starter: true,
+  },
   {
     id: 'tee',
     name: '白 T 恤＋牛仔褲',
@@ -61,7 +68,7 @@ export const GEAR = [
 
 /** 髮型（CharacterModel 的 hairStyle；樣子在 player/Anatomy.js） */
 export const HAIR_STYLES = [
-  { id: 'short', name: '短髮', detail: '清爽的短髮（原本的髮型）' },
+  { id: 'short', name: '蓬鬆碎髮', detail: '自然蓬鬆的碎髮、有瀏海（原本的髮型）' },
   { id: 'buzz', name: '平頭', detail: '剪得很短，夏天很涼快' },
   { id: 'long', name: '長髮', detail: '留到肩膀的長髮' },
   { id: 'bun', name: '丸子頭', detail: '頭髮綁成一個丸子' },
@@ -169,6 +176,7 @@ export function lookColors(data) {
     const { skin, face } = currentAppearance(data.appearance);
     colors.skin = skin.color;
     colors.face = face.face;
+    colors.faceId = face.id; // [主角模型] 臉型的變形
   }
   const wear = wornLook(data); // [我的東西] 耳機、手錶、飾品、雨傘
   if (Object.keys(wear).length > 0) colors.wear = wear;

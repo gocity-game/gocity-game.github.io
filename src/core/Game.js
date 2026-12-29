@@ -3,6 +3,11 @@ import { CONFIG } from '../config.js';
 import { createRenderer } from './Renderer.js';
 import { Input } from './Input.js';
 import { QualityManager } from './QualityManager.js';
+import { batchStatic } from '../render/batchStatic.js';
+import { installFarShadow } from '../render/farShadow.js';
+import { DriveEffects } from '../render/DriveEffects.js';
+import { RenderPipeline } from '../render/RenderPipeline.js';
+import { installMaterialHook, patchWetMaterial } from '../render/hdr.js';
 import { Environment } from '../world/Environment.js';
 import { World } from '../world/World.js';
 import { curbOffset, planDrivewayCars, planParkedCars } from '../world/city/Parking.js';
@@ -11,7 +16,7 @@ import { Player } from '../player/Player.js';
 import { Swimming } from '../player/Swimming.js'; // [游泳]
 import { WaterSystem } from '../world/water/WaterSystem.js'; // [水面]
 import { WaterEffects } from '../world/water/WaterEffects.js';
-import { CharacterModel } from '../player/CharacterModel.js';
+import { HeroCharacter } from '../player/hero/HeroCharacter.js'; // [主角模型]
 import { PLAYER_RIDER, VehicleSystem } from '../vehicles/VehicleSystem.js';
 import { Cockpit } from '../vehicles/Cockpit.js';
 import { PlayerCar } from '../vehicles/svj/PlayerCar.js'; // [V12 超跑] 玩家的超跑：引擎、儀表、車燈、引擎聲、重生
@@ -75,12 +80,14 @@ import { PoliceSystem } from '../police/PoliceSystem.js'; // [警察] 通緝星�
 import { seatsFor, seatLabel, seatEye } from '../vehicles/Seats.js'; // [座位] 駕駛座、副駕駛座、後座
 import { Skydive } from '../player/Skydive.js'; // [跳傘] 從飛機上跳下來、打開降落傘
 import { WeaponSystem } from '../weapons/WeaponSystem.js'; // [武器] 刀、球棒、手槍、衝鋒槍；目擊者報警才通緝
+import { loadHero } from '../player/hero/HeroAssets.js'; // [主角模型]
+import { setSleeve } from '../player/hero/sleeve.js';
 
 const MAX_FRAME_TIME = 0.1; // 單格畫面最多模擬 0.1 秒，避免卡頓後角色瞬移
 const PAUSED_FRAME_INTERVAL = 1 / 30; // 暫停時降低繪製頻率，節省電力
 const STATS_INTERVAL = 0.25;
 const STARTER_CAR_TYPE = 'svj'; // [V12 超跑] 出生點旁那台車：玩家的 V12 超跑（每次重生都會停在附近）
-const STARTER_CAR_COLOR = '#7cc42a'; // 螳螂綠
+const STARTER_CAR_COLOR = '#55c212'; // 螳螂綠
 const HIDE_CHARACTER_DISTANCE = 0.9; // 第三人稱鏡頭被牆擋到太近時，暫時隱藏角色
 
 // 生命值與店家
@@ -119,7 +126,6 @@ function waitForPaint() {
   });
 }
 
-const WATER_MIRROR = [{ scale: 0.5, every: 2 }, { scale: 0.35, every: 3 }, { scale: 0 }, { scale: 0 }]; // [水面] 高、中畫質：水面倒映岸上的建築；低畫質只倒映天空
 
 /**
  * 遊戲主體：建立場景、串接各個系統，並執行每一格畫面的更新。
@@ -230,8 +236,16 @@ export class Game {
       },
     });
 
+    loadHero(); // [主角模型] 先在背景下載主角
     await step(0.02, '啟動 3D 繪圖引擎…');
+    installFarShadow();
+    installMaterialHook(); // [畫面] 要在建立任何材質之前
     this.renderer = createRenderer(this.container, config.environment);
+    this.pipeline = new RenderPipeline(this.renderer);
+    this._lampTick = 0;
+    this._lampFocus = new Vector3();
+    this._lastEye = new Vector3();
+    this._carBox = { matrix: null, half: new Vector3() };
     this.renderer.domElement.addEventListener('webglcontextlost', (event) => {
       event.preventDefault();
       this.renderer.setAnimationLoop(null);
@@ -244,7 +258,10 @@ export class Game {
       adaptive: config.graphics.adaptiveQuality,
       onChange: () => this._applyQuality(),
     });
-    if (this.touchMode) this.quality.index = TouchControls.QUALITY; // [手機觸控] 手機、平板從「低」畫質開始（很順的話會自動調高）
+    if (this.touchMode) {
+      this.quality.index = TouchControls.QUALITY; // [手機觸控] 手機、平板從「手機」畫質開始（很順的話會自動調高）
+      this.quality.ceiling = 3; // 再上去要開陰影、重新編譯材質，手機會卡很久：想要的話在設定裡自己選
+    }
 
     await step(0.08, '建立天空、太陽與環境光…');
     this.environment = new Environment({
@@ -268,6 +285,8 @@ export class Game {
     });
     await this.world.build((progress, text) => step(0.12 + progress * 0.74, text));
     if (this.world.region) this.renderer.localClippingEnabled = true; // [北台灣] 信義區的東西只畫在信義區範圍裡（外面是北台灣的格子）
+    // [畫面] 不會動的城市模型依材質合併，畫圖指令少很多
+    this.world.batching = batchStatic(this.world.root, { names: /^(Buildings|Doors|Roads|Streetscape|Terrain)$/, skip: /^BuildingDetails/, culler: this.world.detailCuller });
     if (this.world.map) {
       const houses = this.world.region ? ' · 部分房子：3D-GloBFP（Che et al. 2024，CC BY 4.0）' : ''; // [北台灣] OpenStreetMap 沒有的房子（授權規定要標示）
       hud.setMap(`${this.world.map.name}（真實街道與地形）`, `${this.world.map.attribution}${houses} · 地形：AWS Terrain Tiles`);
@@ -427,6 +446,8 @@ export class Game {
       });
       this.pedestrians.populate(spawn);
     }
+    this.driveEffects = new DriveEffects(this.scene);
+    this._applyDensity();
     this.pedestrians.onKnockDown = (ped, car) => this._onKnockDown(car);
     // 走進建築：室內場景（櫃台、提款機能做什麼由 Shops 決定）
     // [消費] 台北 101 觀景台：窗外是從 382 公尺高看出去的這座城市（world.landmark：101 的位置）
@@ -438,6 +459,12 @@ export class Game {
       outdoor: this.scene,
       skyView: tower ? { x: tower.cx, y: world.groundHeightAt(tower.cx, tower.cz) + 382, z: tower.cz, hide: ['Taipei101'] } : null,
     });
+    this.interiors.renderOutdoor = (scene, eye) => {
+      this._updatePipeline(0);
+      this.pipeline.cut();
+      this.pipeline.render(scene, eye, this.quality.level.post);
+      this.pipeline.cut();
+    };
 
     this.dayNight = new DayNight({
       scene: this.scene,
@@ -459,6 +486,8 @@ export class Game {
       curbHeight: xinyi ? CURB - ROAD_SURFACE_Y : config.city.curbHeight, // 人行道比路面高多少
       streets: world.region?.streets ?? null, // [北台灣] 信義區外面的路燈
     });
+    // [畫面] 馬路、人行道：下雨會積水、映出倒影（草地不會）
+    for (const s of world.wetSurfaces) if (s.wetRoughness < 0.6) patchWetMaterial(s.material);
     this.weather = new Weather({
       scene: this.scene,
       container: this.container,
@@ -511,7 +540,8 @@ export class Game {
     this.swimming = new Swimming(this.water, this.motor); // [游泳]
     this.player.spawn(start); // 從家門口出發（棋盤城市：地圖的出生點）
     if (this.view === 'third') this.player.pitch = -0.2; // 第三人稱一開始稍微往下看，看得到角色和前方的車
-    this.character = new CharacterModel();
+    this.character = new HeroCharacter(); // [主角模型] 寫實的主角（public/models/hero.glb）
+    await this.character.ready; // 載不到就先用原本的角色
     this._applyLook(); // 上次在衣櫃換的衣服（[消費] 加上配件和髮型）
     this.character.setFacing(start.yaw);
     this.scene.add(this.character.root);
@@ -742,9 +772,45 @@ export class Game {
     }
     // 後照鏡的畫面要在主畫面之前畫好
     this.cockpit.renderMirrors(this.renderer, this.scene, this.playing ? dt : 1);
-    this.water.renderReflection(this.renderer, this.scene, this.camera, dt, WATER_MIRROR[this.quality.index]); // [水面] 倒影
-    this.renderer.render(this.scene, this.camera);
+    this.water.renderReflection(this.renderer, this.scene, this.camera, dt, this.quality.level.mirror); // [水面] 倒影
+    this.driveEffects.update(this.playing ? dt : 0, { player: this.mode === 'driving' ? this.vehicle : null, cars: this.vehicles.cars, camera: this.camera, renderer: this.renderer, wet: this.weather.wetness, night: this.dayNight.lights }); // [畫面] 輪胎痕、煙、水霧
+    this._updatePipeline(dt);
+    this.pipeline.render(this.scene, this.camera, this.quality.level.post); // [畫面] HDR＋後製
     this.cameraMode?.afterRender(); // [相機] 剛畫完：拍照（畫面還沒被清掉）
+  }
+
+  /** [畫面] 告訴後製現在的時間、天氣、附近的路燈和玩家的車 */
+  _updatePipeline(dt) {
+    const { pipeline, dayNight, weather, environment, camera } = this;
+    const s = pipeline.state;
+    s.time += dt;
+    s.night = dayNight.lights;
+    s.rain = weather.rain;
+    s.wet = weather.wetness;
+    s.overcast = weather.overcast;
+    s.sun = environment.sunDirection;
+    s.sunColor = environment.sun.color;
+    if (s.night > 0.02 && this._lampTick++ % 6 === 0) {
+      camera.getWorldDirection(this._lampFocus).multiplyScalar(45).add(camera.position);
+      pipeline.lampCount = this.nightLights.fogLamps(this._lampFocus, pipeline.lamps);
+    }
+    // 開快車時的動態模糊（50 km/h 以下沒有）；鏡頭瞬間跳很遠的那一格不要
+    const car = this.vehicle;
+    const speed = car ? Math.abs(car.forwardSpeed) : 0;
+    s.blur = this.playing ? Math.min(1, Math.max(0, (speed - 14) / 30)) * 0.8 : 0;
+    if (car) this._carBox.half.set(car.halfWidth + 0.35, 2.6, car.halfLength + 0.35);
+    pipeline.car = car ? this._carBox : null;
+    if (car) this._carBox.matrix = car.bodyMatrix;
+    // 尾燈照紅車後面的路
+    pipeline.tail.w = 0;
+    if (car && car.tailLight > 0) {
+      const e = car.bodyMatrix.elements; // 車頭朝 -z
+      const back = car.halfLength;
+      pipeline.tailBack.set(e[8], e[9], e[10]);
+      pipeline.tail.set(e[12] + e[8] * back, e[13] + 0.75, e[14] + e[10] * back, car.tailLight * (0.05 + s.night * 0.3));
+    }
+    if (this._lastEye.distanceToSquared(camera.position) > 36) pipeline.cut();
+    this._lastEye.copy(camera.position);
   }
 
   // ---------- 走路 ----------
@@ -1579,7 +1645,9 @@ export class Game {
 
   /** [消費] 角色的樣子：衣服＋配件（鞋子、包包）＋髮型（Outfits.js 的 lookColors；都是預設值時用原本的樣子） */
   _applyLook() {
-    this.character.setColors(this.police?.jail.look ?? lookColors(this.life.data)); // [監獄] 服刑中穿囚服
+    const look = this.police?.jail.look ?? lookColors(this.life.data);
+    setSleeve(look); // [主角模型] 第一人稱開車時的袖子
+    this.character.setColors(look); // [監獄] 服刑中穿囚服
     this.multiplayer?.lookChanged(); // [多人連線] 別人也看到新衣服
   }
 
@@ -1817,7 +1885,7 @@ export class Game {
   /** 陰影範圍放在鏡頭前方一點，眼前看到的地方才有陰影 */
   _updateShadowFocus() {
     const { position, rotation } = this.camera;
-    const ahead = this.config.graphics.shadowDistance * 0.4;
+    const ahead = this.environment.shadowDistance * 0.4;
     this._shadowFocus.set(
       position.x - Math.sin(rotation.y) * ahead,
       this.player.position.y,
@@ -2025,9 +2093,20 @@ export class Game {
     });
   }
 
+  /** 畫質等級：人車密度、雨絲、遠處小東西的距離（畫質改變時、遊戲建好後各呼叫一次） */
+  _applyDensity() {
+    const { level } = this.quality;
+    if (this.traffic) this.traffic.density = level.traffic;
+    if (this.pedestrians) this.pedestrians.density = level.npcs;
+    this.weather?.rainView?.setDetail(level.rain);
+    if (this.driveEffects) this.driveEffects.detail = level.rain;
+    if (this.world?.detailCuller) this.world.detailCuller.scale = level.distance;
+  }
+
   _applyQuality() {
     const level = this.quality.level;
-    this.environment?.setShadows(level.shadows, level.shadowMapSize);
+    this.environment?.setShadows(level.shadows, level.shadowMapSize, level.shadowDistance, level.farShadows);
+    this._applyDensity();
     this.interiors?.setShadows(level.shadows);
     this._onResize();
   }

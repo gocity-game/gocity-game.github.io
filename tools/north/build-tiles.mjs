@@ -17,6 +17,8 @@ import { keyOf, placeOf, solveDecks } from './decks.mjs';
 import { flareDecks, flareParts } from './flare.mjs';
 import { fitWidths } from './widths.mjs';
 import { spreadRoads } from './spread.mjs';
+import { fillShore } from './shore.mjs';
+import { fitRivers } from './rivers.mjs';
 import { flareAt } from '../../src/world/region/roadShape.js';
 import { laneLayout } from '../../src/world/region/streetWindow.js';
 import { carveUnder, gradeTerrain } from './grade.mjs';
@@ -30,6 +32,7 @@ const featDir = resolve(process.argv[2] ?? 'data/raw-north/features');
 const terrainDir = resolve(process.argv[3] ?? 'data/raw-north/terrain');
 const outDir = resolve(process.argv[4] ?? 'public/data/north');
 const corePath = resolve(process.argv[5] ?? 'public/data/xinyi/core.json');
+if (!existsSync(join(featDir, 'coast.ndjson'))) throw new Error('沒有 coast.ndjson（海岸線）：先跑 node tools/north/coast.mjs');
 
 const t0 = Date.now();
 const log = (text) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0)}s] ${text}`);
@@ -485,6 +488,25 @@ for (const [key, flag] of [...streetPoint]) {
 const roadWidth = (r) => r.fit ?? fitted.get(r.id) ?? fitted.get(Math.floor(r.id)) ?? guessWidth(r); // 切成好幾條的，編號是原本的加上小數
 /** 幾線道（存在格子檔裡；0：地圖上沒寫，遊戲用路寬推算） */
 const laneTotal = (r) => (r.l >= 1 && r.l <= 7 ? r.l : fitted.has(Math.floor(r.id)) ? Math.min(7, laneLayout(r.k, guessWidth(r), true)) : 0);
+// 高度圖當成海的港口、工業區填成陸地（見 shore.mjs；coast.ndjson 是 coast.mjs 做的）
+const filled = await fillShore({
+  grid: land,
+  coast: () => lines('coast.ndjson'),
+  async *waters() {
+    for await (const a of lines('areas.ndjson')) if (a.k === 'water') yield a;
+  },
+  buildings: () => lines('buildings.ndjson'),
+  roads,
+  roadClasses: ROAD_CLASSES,
+  widthOf: roadWidth,
+  skip: inCore,
+  log,
+});
+/** 地面高度：填過海的地方看遊戲的地形點，其他地方看高度圖 */
+const surfaceAt = (x, z) => {
+  const k = Math.round((z - land.z0) / CELL) * land.cols + Math.round((x - land.x0) / CELL);
+  return filled[k] ? groundAt(x, z) : heightAt(x, z);
+};
 // 整地：山坡上的路、鐵路經過的地方，地形修成路的高度
 const touched = await gradeTerrain({
   grid: land,
@@ -1045,7 +1067,7 @@ if (existsSync(join(featDir, 'extra.ndjson'))) {
   for await (const b of lines('extra.ndjson')) {
     const f = footprint(b.p, 0.5);
     if (!f) continue;
-    if (heightAt(f.cx, f.cz) <= SEA + 0.5) {
+    if (surfaceAt(f.cx, f.cz) <= SEA + 0.5) {
       stats.sea++;
       continue;
     }
@@ -1187,18 +1209,90 @@ for await (const a of lines('areas.ndjson')) {
 }
 log(`地表 ${areaCount} 塊（切成 ${areaPieces} 片）`);
 
+// 衛星影像把船、浮動碼頭、水上的棚子也認成房子：大半在水裡的不要，只有一邊在水裡的把那一邊切掉。
+// OSM 的房子是人畫的（橋塔、抽水站、水上的亭子），真的在那裡，照舊
+{
+  const pools = new Map(); // 格子 → 水面 [{ rings, x0, z0, x1, z1 }]
+  const poolsOf = (key) => {
+    let list = pools.get(key);
+    if (list) return list;
+    list = (tiles.get(key)?.areas ?? [])
+      .filter((a) => AREA_CLASSES[a.cls] === 'water')
+      .map(({ rings }) => {
+        const xs = rings.flatMap(({ p }) => p.filter((_, k) => k % 2 === 0));
+        const zs = rings.flatMap(({ p }) => p.filter((_, k) => k % 2 === 1));
+        const least = (a) => a.reduce((m, v) => Math.min(m, v), Infinity);
+        return { rings: rings.map(({ p }) => p), x0: least(xs), z0: least(zs), x1: -least(xs.map((v) => -v)), z1: -least(zs.map((v) => -v)) };
+      });
+    pools.set(key, list);
+    return list;
+  };
+  const wetAt = (x, z) => groundAt(x, z) < -1.45 || poolsOf(`${tileIndex(x)},${tileIndex(z)}`).some((a) => x > a.x0 && x < a.x1 && z > a.z0 && z < a.z1 && pointInRings(x, z, a.rings));
+  /** 房子裡面撒點：[在水裡的比例, 水裡的點, 陸地上的點] */
+  const soak = (p) => {
+    const x0 = Math.min(...p.filter((_, k) => k % 2 === 0));
+    const x1 = Math.max(...p.filter((_, k) => k % 2 === 0));
+    const z0 = Math.min(...p.filter((_, k) => k % 2 === 1));
+    const z1 = Math.max(...p.filter((_, k) => k % 2 === 1));
+    const step = Math.max(0.5, Math.min(4, Math.min(x1 - x0, z1 - z0) / 8));
+    const wet = [];
+    const dry = [];
+    for (let z = z0 + step / 2; z < z1; z += step) for (let x = x0 + step / 2; x < x1; x += step) if (pointInRings(x, z, [p])) (wetAt(x, z) ? wet : dry).push([x, z]);
+    return [wet.length / (wet.length + dry.length || 1), wet, dry];
+  };
+  const mean = (list) => list.reduce((m, q) => [m[0] + q[0] / list.length, m[1] + q[1] / list.length], [0, 0]);
+  const wetHouses = { gone: 0, cut: 0 };
+  for (const t of tiles.values()) {
+    t.buildings = t.buildings.flatMap((b) => {
+      if (!b.extra) return [b];
+      const [share, wet, dry] = soak(b.p);
+      if (share < 0.08) return [b];
+      let p = [];
+      if (share < 0.5) {
+        // 從水到陸地的方向，切在剛好離開水面的地方
+        const [wx, wz] = mean(wet);
+        const [dx, dz] = mean(dry);
+        const length = Math.hypot(dx - wx, dz - wz) || 1;
+        const along = (x, z) => ((x - wx) * (dx - wx) + (z - wz) * (dz - wz)) / length;
+        const far = wet.map(([x, z]) => along(x, z)).sort((a, c) => a - c);
+        const edge = far[Math.floor(far.length * 0.95)];
+        p = clipHalf(b.p, (x, z) => along(x, z) - edge);
+      }
+      if (p.length < 6 || scrap(p, 20) || Math.abs(ringArea(p)) < Math.abs(ringArea(b.p)) * 0.4 || soak(p)[0] > 0.15) {
+        wetHouses.gone++;
+        return [];
+      }
+      wetHouses.cut++;
+      return [{ ...b, p }];
+    });
+  }
+  log(`衛星影像的房子站在水裡的：不要的 ${wetHouses.gone} 棟、切掉水上那一邊的 ${wetHouses.cut} 棟`);
+}
+
 // --- 線（鐵路、河道、跑道） -------------------------------------------------
 const LINE_CLASSES = ['rail:rail', 'rail:subway', 'rail:light_rail', 'rail:monorail', 'rail:narrow_gauge', 'rail:funicular', 'water:river', 'water:stream', 'water:canal', 'water:drain', 'water:ditch', 'aero:runway', 'aero:taxiway'];
 const LINE_WIDTH = { 'water:river': 18, 'water:stream': 2.4, 'water:canal': 6, 'water:drain': 1.8, 'water:ditch': 1.2, 'aero:runway': 50, 'aero:taxiway': 22 };
+const riverGuess = (l) => (/^water:(river|canal)$/.test(l.k) && !(l.w >= 1 && l.w <= 120) ? LINE_WIDTH[l.k] : 0);
+const rivers = await fitRivers({
+  lines: () => lines('lines.ndjson'),
+  async *buildings() {
+    // 真的有畫出來的房子
+    for (const t of tiles.values()) for (const b of t.buildings) yield { p: b.p.map((v) => v * 10) };
+  },
+  roads: lifted.roads,
+  guessOf: riverGuess,
+  widthOf: roadWidth,
+  log,
+});
 let lineCount = 0;
 for await (const l of lifted.rails()) {
   const cls = LINE_CLASSES.indexOf(l.k);
   if (cls < 0 || l.t) continue; // 地下的不要
   const width = l.w >= 1 && l.w <= 120 ? l.w : (LINE_WIDTH[l.k] ?? 3.2);
-  for (const { p, deck } of (l.k.startsWith('rail:') && decks.rail.get(l.id)) || [{ p: meters(l.p), deck: null }]) {
+  for (const { p, deck, width: own } of (l.k.startsWith('rail:') && decks.rail.get(l.id)) || rivers.get(l.id) || [{ p: meters(l.p), deck: null }]) {
     for (const run of splitLine(deck ? p : simplify(p, 0.5), deck)) {
       if (run.p.length < 4) continue;
-      tileOf(run.i, run.j).lines.push({ cls, bridge: deck ? 1 : 0, width, p: run.p, deck: deck ? run.e : null });
+      tileOf(run.i, run.j).lines.push({ cls, bridge: deck ? 1 : 0, width: own ?? width, p: run.p, deck: deck ? run.e : null });
     }
   }
   lineCount++;
@@ -1374,12 +1468,12 @@ log(`寫了 ${list.length / 2} 格（${(totalBytes / 1e6).toFixed(1)} MB）`);
 {
   const w = new Writer();
   for (let gz = 0; gz < OV_ROWS; gz++) {
-    for (let gx = 0; gx < OV_COLS; gx++) w.u16(encodeH(heightAt(bounds.minX + gx * OV_CELL, bounds.minZ + gz * OV_CELL)));
+    for (let gx = 0; gx < OV_COLS; gx++) w.u16(encodeH(surfaceAt(bounds.minX + gx * OV_CELL, bounds.minZ + gz * OV_CELL)));
   }
   for (let k = 0; k < OV_COLS * OV_ROWS; k++) {
     const gx = k % OV_COLS;
     const gz = (k - gx) / OV_COLS;
-    const h = heightAt(bounds.minX + gx * OV_CELL, bounds.minZ + gz * OV_CELL);
+    const h = surfaceAt(bounds.minX + gx * OV_CELL, bounds.minZ + gz * OV_CELL);
     let c = ovClass[k];
     // 坡度（看左右上下的點）：山坡是樹林，平的台地（桃園、林口）不是
     const x = bounds.minX + gx * OV_CELL;

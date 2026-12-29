@@ -789,7 +789,7 @@ export class WeaponSystem {
     }
     const R = ch.rightArm;
     const L = ch.leftArm;
-    const lean = ch.torso.rotation.x;
+    const lean = ch.steady(gun ? this._aim : 0);
     if (gun) {
       const a = this._aim;
       const up = Math.PI / 2 + pitch - lean + this._recoil * 0.18;
@@ -823,7 +823,7 @@ export class WeaponSystem {
     holder.position.set(0, -0.285, -0.02);
     holder.rotation.x = -Math.PI / 2; // 槍的 -Z（槍管）轉到手臂往下的方向
     holder.add(makeWeaponModel(this.current));
-    ch.rightArm.elbow.add(holder);
+    ch.rightArm.grip.add(holder);
     this._model = holder;
     // 第一人稱：鏡頭前面的武器
     if (this._view) {

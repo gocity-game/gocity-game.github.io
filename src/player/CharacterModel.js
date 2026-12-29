@@ -139,7 +139,7 @@ export class CharacterModel {
       elbow.add(mesh(side < 0 ? 'forearmL' : 'forearmR'));
       shoulder.add(elbow);
       this.torso.add(shoulder);
-      return { shoulder, elbow };
+      return { shoulder, elbow, grip: elbow }; // [主角模型] grip：手上的東西掛在這裡（主角換成手掌上的節點）
     };
     const makeLeg = (side) => {
       const hip = new Group();
@@ -185,6 +185,11 @@ export class CharacterModel {
     this._air = 0;
     if (this._sitting) this._poseSitting();
     else this._pose();
+  }
+
+  /** [主角模型] 拿武器之前：上半身穩住（主角跑步時會扭轉）。回傳上半身前傾的角度 */
+  steady() {
+    return this.torso.rotation.x;
   }
 
   /** NPC 的身高、肩膀和髖部的寬度 */
@@ -275,7 +280,7 @@ export class CharacterModel {
     this._torchHold = damp(this._torchHold, this.holdingTorch && !this.holdingPhone ? 1 : 0, 10, dt); // [相機] 手電筒
     if ((this.holdingPhone || this.holdingTorch) && !this._phoneMesh) {
       this._phoneMesh = createPhoneMesh();
-      this.rightArm.elbow.add(this._phoneMesh);
+      this.rightArm.grip.add(this._phoneMesh);
     }
     if (this._phoneMesh) {
       this._phoneMesh.visible = Math.max(this._phoneHold, this._torchHold) > 0.5;
@@ -295,7 +300,7 @@ export class CharacterModel {
     this._umbrellaHold = damp(this._umbrellaHold ?? 0, this._umbrellaColor ? 1 : 0, 9, dt);
     if (this._umbrellaColor && !this._umbrella) {
       this._umbrella = createUmbrella();
-      this.leftArm.elbow.add(this._umbrella);
+      this.leftArm.grip.add(this._umbrella);
     }
     if (this._umbrella) {
       if (this._umbrellaColor) this._umbrella.userData.canopy.material.color.set(this._umbrellaColor);

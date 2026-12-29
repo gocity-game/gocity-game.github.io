@@ -15,7 +15,7 @@ const CLIMBABLE = 0.5; // 低於車底這個高度的東西（例如人行道邊
 const ENTER_MAX_SPEED = 3; // 車速低於這個值才能上車（等紅燈的車也搶得到）
 
 /** 玩家騎機車時，騎士的衣服（和走路的角色一樣是橘色外套）與安全帽顏色 */
-export const PLAYER_RIDER = { shirt: '#e8613c', helmet: '#f4f4f2' };
+export const PLAYER_RIDER = { shirt: '#1b1c20', helmet: '#f4f4f2' };
 
 const ONE = new Vector3(1, 1, 1);
 const _position = new Vector3();

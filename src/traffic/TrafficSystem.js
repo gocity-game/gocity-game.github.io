@@ -383,6 +383,7 @@ export class TrafficSystem {
     this._frontProj = { s: 0, index: 0, distance: 0, x: 0, z: 0, tx: 0, tz: 0 };
     this._asideProj = { s: 0, index: 0, distance: 0, x: 0, z: 0, tx: 0, tz: 0 };
     this._obstacle = { gap: Infinity, speed: 0, s: 0, index: 0, car: null, pedestrian: null };
+    this.density = 1;
     this._spawnPoint = { x: 0, z: 0, tx: 1, tz: 0 };
   }
 
@@ -1639,8 +1640,9 @@ export class TrafficSystem {
    */
   _room(focus) {
     if (!this.network.region) return Infinity;
+    const most = this.density < 1 ? this.cars.length * this.density : Infinity; // [畫面] 畫質等級：車流密度
     const { spawnMin, spawnMax } = this.config;
-    const limit = this._spawnCandidates(focus, spawnMin, spawnMax).room;
+    const limit = Math.min(this._spawnCandidates(focus, spawnMin, spawnMax).room, most);
     if (limit === Infinity) return Infinity;
     let active = 0;
     for (const car of this.cars) if (!stored(car) && !car.ghost) active++;

@@ -109,7 +109,7 @@ export class BuildingDetails {
   /** 每格畫面：玩家附近的分區蓋好細節，走遠了拆掉（level：畫質，決定範圍） */
   update(camera, level) {
     if (!this.material) return;
-    const range = RANGE[level?.name] ?? RANGE['高'];
+    const range = RANGE[level?.detail] ?? RANGE['高'];
     this.range = range;
     const { x, z } = camera.position;
     const half = ZONE * 0.71; // 分區中心到角落的距離
@@ -150,7 +150,7 @@ export class BuildingDetails {
   /** 把範圍內的分區一次全部蓋好（測試、或一開始用） */
   buildAll(camera, level) {
     this._job = null;
-    const range = RANGE[level?.name] ?? RANGE['高'];
+    const range = RANGE[level?.detail] ?? RANGE['高'];
     const { x, z } = camera.position;
     for (const zone of this.zones.values()) {
       if (!zone.built && range > 0 && Math.hypot(zone.x - x, zone.z - z) - ZONE * 0.71 < range) this._build(zone);

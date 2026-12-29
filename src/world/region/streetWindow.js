@@ -227,7 +227,9 @@ export function assembleWindow({ i, j, tiles, roadClasses, sample, points, core 
           const ids = [];
           const decks = r.bridge ? [] : null;
           for (let k = k0; k <= k1; k++) {
-            const above = r.bridge ? r.deck[k] - sample(xs[k] / DM, zs[k] / DM) : 0;
+            // 橋頭接著引道、路堤（approach.js 的 r.eased）：墊高了，離原來的地面很遠，還是接到地面的路
+            const landed = (k === 0 && r.eased & 1) || (k === n - 1 && r.eased & 2);
+            const above = r.bridge && !landed ? r.deck[k] - sample(xs[k] / DM, zs[k] / DM) : 0;
             const id = node(xs[k], zs[k], above > RAISED ? 1 : above < -RAISED ? SUNKEN : 0);
             if (ids.length && ids[ids.length - 1] === id) continue;
             ids.push(id);

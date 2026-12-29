@@ -96,7 +96,7 @@ export const P1_SPEC = {
   topSpeed: 1,
   speedoMax: 360,
   share: { parked: 0, traffic: 0 }, // 不會隨機出現在路邊或車流裡，只有玩家這一台
-  color: '#ff5a0a', // 火山橘（金屬漆）
+  color: '#ff4304', // 火山橘（金屬漆）
   plate: 4,
   drivetrain: P1_DRIVETRAIN,
 };

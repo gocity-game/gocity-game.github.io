@@ -1,4 +1,6 @@
+import './modern.css';
 import { clamp } from '../utils/math.js';
+import { latLonLabel } from '../utils/geo.js'; // [經緯度]
 import { touchHint } from './touchHint.js'; // [手機觸控]
 
 const PROMPTS = {
@@ -123,7 +125,8 @@ export class HUD {
 
   setStats({ time, fps, quality, x, z, speedKmh, state }) {
     this.el.statsMain.textContent = this.showFps ? `${time} · ${Math.round(fps)} FPS · 畫質 ${quality}` : time; // [設定] 可以關掉 FPS 顯示
-    this.el.statsSub.textContent = `X ${Math.round(x)}  Z ${Math.round(z)} · ${Math.round(speedKmh)} km/h · ${state}`;
+    const place = this._mapName ? latLonLabel(x, z) : `X ${Math.round(x)}  Z ${Math.round(z)}`; // [經緯度] 棋盤城市是虛構的，沒有經緯度
+    this.el.statsSub.textContent = `${place} · ${Math.round(speedKmh)} km/h · ${state}`;
   }
 
   /** 切換走路／開車的操作提示；crosshair 控制準心（只有第一人稱走路時顯示）；speed 畫面上的時速表（駕駛座視角看儀表板，不用顯示） */
@@ -150,6 +153,7 @@ export class HUD {
     if (value !== this._speed) {
       this._speed = value;
       this.el.speedValue.textContent = String(value);
+      this.el.speed.style.setProperty('--rate', Math.min(1, Math.abs(value) / 300).toFixed(3)); // [畫面] 時速表的外圈（300 km/h 滿格）
     }
     if (reverse !== this._reverse) {
       this._reverse = reverse;

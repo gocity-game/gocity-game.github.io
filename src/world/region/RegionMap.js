@@ -89,6 +89,7 @@ export class RegionMap {
       })
       .catch((error) => {
         console.warn('[北台灣] 全螢幕地圖的道路讀不到', error);
+        this._loading = null; // 下次打開地圖再試
         return null;
       });
     return this._loading;

@@ -21,7 +21,7 @@ const DIAGONAL = 0.38; // sin(22.5°)：8 個方向
 const RUN_AT = 0.9; // 推到邊緣：跑步
 const LOOK_SCALE = 1.5; // 手指滑動轉視角的靈敏度（相對於滑鼠移動同樣的距離）
 const STICK_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft'];
-const TOUCH_QUALITY = 2; // 手機、平板從「低」畫質開始（很順的話會自動調高）
+const TOUCH_QUALITY = 4; // 手機、平板從「手機」畫質開始（很順的話會自動調高，最高到「中」）
 
 /**
  * 按鈕：key 是對應的鍵盤按鍵（event.code）；hold 表示按住才有效；

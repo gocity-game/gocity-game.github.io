@@ -1,9 +1,10 @@
 import './settings.css';
+import { QualityManager } from '../core/QualityManager.js';
 
 /**
  * [設定] 開始／暫停畫面的「設定」按鈕，點了打開設定視窗：
  * - 聲音：總音量、引擎聲（V12、V8 油電超跑和一般車）、環境音（雨、風、城市、車流）、靜音（和 N 鍵是同一個開關）
- * - 畫面：畫質（自動／高／中／低／極低）、FPS 上限、右上角顯示 FPS、視野角度
+ * - 畫面：畫質（自動／極致／高／中／低／手機）、FPS 上限、右上角顯示 FPS、視野角度
  * - 操作：視角靈敏度（滑鼠和手指滑動都適用）
  * - 兌換碼：打開兌換碼小視窗（RedeemPanel：game.redeem.open()）
  * 設定存在存檔的 settings 裡（網址加 ?save=memory 測試時只放在記憶體裡），下次打開遊戲還在。
@@ -13,7 +14,7 @@ const DEFAULTS = {
   masterVolume: 100, // 百分比
   engineVolume: 100,
   ambientVolume: 100,
-  quality: 'auto', // 'auto' 或 QualityManager 的等級（0 高 … 3 極低）
+  quality: 'auto', // 'auto' 或 QualityManager 的等級 id（ultra…mobile）
   fpsCap: 0, // 0：不限制
   showFps: true,
   fov: null, // null：用 config.camera.fov
@@ -22,11 +23,13 @@ const DEFAULTS = {
 
 const QUALITY_OPTIONS = [
   { value: 'auto', label: '自動' },
-  { value: 0, label: '高' },
-  { value: 1, label: '中' },
-  { value: 2, label: '低' },
-  { value: 3, label: '極低' },
+  { value: 'ultra', label: '極致' },
+  { value: 'high', label: '高' },
+  { value: 'medium', label: '中' },
+  { value: 'low', label: '低' },
+  { value: 'mobile', label: '手機' },
 ];
+const OLD_QUALITY = ['high', 'medium', 'low', 'mobile']; // 以前的存檔用數字（0 高 … 3 極低）
 const FPS_OPTIONS = [
   { value: 0, label: '不限制' },
   { value: 120, label: '120' },
@@ -74,7 +77,7 @@ export class SettingsPanel {
     const saved = this.game.save?.data?.settings ?? {};
     for (const key of Object.keys(values)) {
       if (!(key in saved)) continue;
-      const value = saved[key];
+      const value = key === 'quality' && typeof saved[key] === 'number' ? OLD_QUALITY[saved[key]] : saved[key];
       if (key === 'quality') {
         if (QUALITY_OPTIONS.some((o) => o.value === value)) values.quality = value;
       } else if (key === 'fpsCap') {
@@ -112,10 +115,10 @@ export class SettingsPanel {
         break;
       case 'quality': {
         const q = g.quality;
-        if (v.quality === 'auto') q.adaptive = this._base.adaptive;
+        if (v.quality === 'auto') q.setAuto(this._base.adaptive);
         else {
-          q.adaptive = false;
-          q.setLevel(v.quality);
+          q.setAuto(false);
+          q.setLevel(QualityManager.indexOf(v.quality));
         }
         break;
       }
@@ -242,7 +245,7 @@ export class SettingsPanel {
     for (const button of root.querySelectorAll('.settings-buttons button')) {
       button.addEventListener('click', () => {
         const raw = button.dataset.option;
-        const value = raw === 'auto' ? 'auto' : Number(raw);
+        const value = button.dataset.key === 'quality' ? raw : Number(raw);
         this._set(button.dataset.key, value);
       });
     }
@@ -298,7 +301,7 @@ export class SettingsPanel {
     }
     for (const button of root.querySelectorAll('.settings-buttons button')) {
       const raw = button.dataset.option;
-      const value = raw === 'auto' ? 'auto' : Number(raw);
+      const value = button.dataset.key === 'quality' ? raw : Number(raw);
       button.setAttribute('aria-pressed', String(v[button.dataset.key] === value));
     }
     root.querySelector('[data-check="showFps"]').checked = v.showFps;

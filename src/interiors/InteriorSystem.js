@@ -293,7 +293,8 @@ export class InteriorSystem {
     const shadows = renderer.shadowMap.autoUpdate;
     renderer.shadowMap.autoUpdate = false; // 外面的東西沒在動（在室內時車流暫停），用現在的影子就好
     try {
-      renderer.render(outdoor, eye);
+      if (this.renderOutdoor) this.renderOutdoor(outdoor, eye); // [畫面] 窗外的城市也用 HDR 後製
+      else renderer.render(outdoor, eye);
     } finally {
       renderer.shadowMap.autoUpdate = shadows;
       if (stars) {

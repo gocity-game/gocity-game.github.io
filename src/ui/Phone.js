@@ -1,6 +1,8 @@
 import { PerspectiveCamera, Vector2, Vector3 } from 'three';
 import { formatDistance } from '../game/Navigation.js';
+import { latLonText } from '../utils/geo.js'; // [經緯度]
 import './phone.css';
+import { CarCall, CAR_SERVICE } from './CarCall.js'; // [送車] 打電話把自己的車送到附近
 import { CasinoApp } from './CasinoApp.js'; // [娛樂場] 拉霸機、21 點、輪盤、百家樂、骰寶（有警語和說明書）
 import { BusApp } from './BusApp.js'; // [公車到站]
 import { FestivalApp } from '../game/Festivals.js'; // [節日活動]
@@ -49,6 +51,7 @@ const APPS = [
 
 // 通訊錄（虛構的人物）。之後有多人連線時，線上的朋友會加在最上面。
 const CONTACTS = [
+  { ...CAR_SERVICE, icon: '🚗' }, // [送車]
   { name: '媽媽', note: '家人', number: '0900-118-520' },
   { name: '阿凱', note: '大學同學', number: '0911-204-377' },
   { name: '小林', note: '外送站站長', number: '0922-835-016' },
@@ -199,6 +202,7 @@ export class Phone {
     this.views.jobs = this._buildJobs();
     this.views.videos = this._buildVideos();
     this.views.map = this._buildMap();
+    this.carCall = new CarCall(this); // [送車]
     this.views.phone = this._buildCalls();
     this.casino = new CasinoApp(this); // [娛樂場]
     this.views.casino = this.casino.build();
@@ -1020,7 +1024,9 @@ export class Phone {
     const place = region?.ready && !region.inCore(x, z) ? region.map.placeNear(x, z) : null; // [北台灣] 地名
     const name = [place, road ? `${road}附近` : ''].filter(Boolean).join(' ');
     this._map.pick = { x, z, name: name || '地圖上選的位置' };
-    this.mapPick.querySelector('span').textContent = `${this._map.pick.name}・直線 ${formatDistance(d)}`;
+    const label = this.mapPick.querySelector('span');
+    label.textContent = `${this._map.pick.name}・直線 ${formatDistance(d)}`;
+    if (this.game.world.mapName === 'xinyi') label.append(document.createElement('br'), latLonText(x, z)); // [經緯度]
     this.mapPick.hidden = false;
     this._map.dirty = true;
   }
@@ -1177,7 +1183,7 @@ export class Phone {
       <div class="gophone-tab" data-panel="contacts">
         <p class="gophone-sub">線上的朋友：多人連線推出之後，這裡會出現可以打電話的玩家。</p>
         <div class="gophone-list">
-          ${CONTACTS.map((c, i) => `<button type="button" class="gophone-row gophone-contact" data-contact="${i}"><span class="gophone-avatar">${c.name[0]}</span><span class="gophone-row-main"><b>${c.name}</b><small>${c.note}・${c.number}</small></span><span class="gophone-row-note">📞</span></button>`).join('')}
+          ${CONTACTS.map((c, i) => `<button type="button" class="gophone-row gophone-contact" data-contact="${i}"><span class="gophone-avatar">${c.icon ?? c.name[0]}</span><span class="gophone-row-main"><b>${c.name}</b><small>${c.note}・${c.number}</small></span><span class="gophone-row-note">📞</span></button>`).join('')}
         </div>
       </div>
       <div class="gophone-tab" data-panel="dial">
@@ -1223,6 +1229,10 @@ export class Phone {
 
   /** 按了撥出：清楚說明現在還不能打（沒有多人連線），不假裝撥通 */
   _callNotice(who) {
+    if (who === CAR_SERVICE.name || who === CAR_SERVICE.number) {
+      this.carCall.open(); // [送車] 這個號碼真的打得通
+      return;
+    }
     const el = this.noticeEl;
     el.innerHTML = `
       <div class="gophone-notice-card">

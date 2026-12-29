@@ -9,6 +9,9 @@ const STEP = 12.5; // 沿著路每 12.5 公尺一個點
 const FLAT = 0.025; // 地形的坡度比這小：本來就是平的，不用整
 const REACH = 60; // 影響到離路多遠的地形點
 const SHORE = 0; // 路最低在這個高度（不會泡在海裡）
+const FLOOR = -1; // 陸地的地形點最低到這裡：再低遊戲會畫成海（海面在 -1.5）
+const KEEP = 1; // 山腳重算的時候，多不想離開原本的高度（路的份量是 0.4 ～ 8）
+const SMOOTH = 40; // 山腳重算的時候，路前後的坡度不要突然變，比對準高度重要幾倍
 /** [坡度上限, 最多挖填幾公尺, 份量（兩條路靠很近時聽誰的）] */
 const RULES = {
   motorway: [0.055, 35, 8],
@@ -226,6 +229,8 @@ export async function gradeTerrain({ grid, at, roads, rails, roadClasses, widthO
   for (let k = 0; k < N; k++) height[k] = Math.max(SHORE, height[k]);
 
   // 2) 地形點
+  const sea = new Uint8Array(cols * rows); // 本來就在海裡的
+  for (let n = 0; n < h.length; n++) if (h[n] < -0.3) sea[n] = 1;
   const touched = new Uint8Array(cols * rows); // 路經過的格子的四個角
   const sum = new Float32Array(cols * rows);
   const total = new Float32Array(cols * rows);
@@ -273,6 +278,7 @@ export async function gradeTerrain({ grid, at, roads, rails, roadClasses, widthO
     if (Math.abs(d) > 0.5) moved++;
     most = Math.max(most, Math.abs(d));
   }
+  const first = h.slice(); // 還沒對準以前（路附近是平的）
   // 再修幾次：路中間的高度對準
   for (let i = 0; i < 3; i++) {
     sum.fill(0);
@@ -290,6 +296,91 @@ export async function gradeTerrain({ grid, at, roads, rails, roadClasses, widthO
     }
     for (let n = 0; n < h.length; n++) if (total[n]) h[n] += sum[n] / total[n];
   }
+  settleFeet();
+
+  /**
+   * 山腳的路：路中間要對準高度，靠平地那一側的地形點會被壓得比海面還低，遊戲裡變成一池水。
+   * 這種地方（壓過頭的點和旁邊兩格）重算：路要順（SMOOTH），路中間、路的兩邊接近路的高度，不能低於 FLOOR，也不要離「還沒對準以前」太遠（KEEP）
+   */
+  function settleFeet() {
+    const point = new Map(); // 要重算的地形點 → 第幾個
+    let sunk = 0;
+    for (let n = 0; n < h.length; n++) {
+      if (h[n] >= FLOOR || sea[n]) continue;
+      sunk++;
+      for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) if (touched[n + b * cols + a] && !sea[n + b * cols + a]) point.set(n + b * cols + a, 0);
+    }
+    const list = [...point.keys()];
+    list.forEach((n, k) => point.set(n, k));
+    const mine = list.map(() => []); // 每個點：用到它的 [哪一筆, 比例, …]
+    const eq = []; // 每一筆：{ use: [地形點, 比例, …], y 要多少, w 份量 }：Σ 比例 × 高度 ＝ y
+    /** (x, z) 的高度是哪三個地形點、各佔多少（和遊戲一樣：一格切成兩個三角形） */
+    const corners = (x, z, m, out) => {
+      const gx = (x - x0) / cell;
+      const gz = (z - z0) / cell;
+      const ix = Math.floor(gx);
+      const iz = Math.floor(gz);
+      const fx = gx - ix;
+      const fz = gz - iz;
+      const n = iz * cols + ix;
+      if (fx + fz <= 1) out.push(n, (1 - fx - fz) * m, n + 1, fx * m, n + cols, fz * m);
+      else out.push(n + cols + 1, (fx + fz - 1) * m, n + cols, (1 - fx) * m, n + 1, (1 - fz) * m);
+      return out;
+    };
+    const add = (pairs, y, w) => {
+      const sumOf = new Map();
+      for (let k = 0; k < pairs.length; k += 2) if (pairs[k + 1]) sumOf.set(pairs[k], (sumOf.get(pairs[k]) ?? 0) + pairs[k + 1]);
+      if (![...sumOf.keys()].some((n) => point.has(n))) return false;
+      for (const [n, m] of sumOf) if (point.has(n)) mine[point.get(n)].push(eq.length, m);
+      eq.push({ use: [...sumOf].flat(), y, w });
+      return true;
+    };
+    const before = [];
+    const local = [];
+    for (let k = 0; k < N; k++) {
+      if (skip(X[k], Z[k]) || start[k] === start[k + 1]) continue;
+      const w = weight[k];
+      if (!add(corners(X[k], Z[k], 1, []), height[k], w)) continue;
+      local.push(k);
+      before.push(Math.abs(height[k] - at(X[k], Z[k])));
+      const q = to[start[k]];
+      const d = Math.hypot(X[q] - X[k], Z[q] - Z[k]) || 1;
+      const sx = (-(Z[q] - Z[k]) / d) * half[k];
+      const sz = ((X[q] - X[k]) / d) * half[k];
+      add(corners(X[k] + sx, Z[k] + sz, 1, []), height[k], w / 2);
+      add(corners(X[k] - sx, Z[k] - sz, 1, []), height[k], w / 2);
+      // 前後的坡度不要突然變（車子才不會跳）
+      if (start[k + 1] - start[k] !== 2) continue;
+      const p = to[start[k] + 1];
+      const e = Math.hypot(X[p] - X[k], Z[p] - Z[k]);
+      if (d < 4 || e < 4) continue;
+      const pairs = corners(X[q], Z[q], 10 / d, []);
+      corners(X[p], Z[p], 10 / e, pairs);
+      corners(X[k], Z[k], -10 / d - 10 / e, pairs);
+      add(pairs, (10 / d) * (height[q] - height[k]) + (10 / e) * (height[p] - height[k]), w * SMOOTH);
+    }
+    for (const n of list) h[n] = Math.max(FLOOR, first[n]);
+    // 一次算一個點（其他的先不動），一直輪到不變
+    for (let i = 0; i < 150; i++) {
+      list.forEach((n, k) => {
+        let up = KEEP * first[n];
+        let down = KEEP;
+        for (let q = 0; q < mine[k].length; q += 2) {
+          const { use, y, w } = eq[mine[k][q]];
+          const m = mine[k][q + 1];
+          let rest = y;
+          for (let j = 0; j < use.length; j += 2) if (use[j] !== n) rest -= use[j + 1] * h[use[j]];
+          up += w * m * rest;
+          down += w * m * m;
+        }
+        h[n] = Math.max(FLOOR, up / down);
+      });
+    }
+    const after = local.map((k) => Math.abs(height[k] - at(X[k], Z[k])));
+    const say = (v) => `平均 ${(v.reduce((a, b) => a + b, 0) / (v.length || 1)).toFixed(2)}、最多 ${v.reduce((a, b) => Math.max(a, b), 0).toFixed(1)} 公尺`;
+    log(`整地：山腳壓得比海面低的地形點 ${sunk} 個，附近 ${list.length} 個點重算；路和地形差多少：${say(before)} → ${say(after)}`);
+  }
+
   log(`整地：山坡上的路 ${ways} 條（${(length / 1000).toFixed(0)} 公里、${N} 個點），動了 ${moved} 個地形點，最多 ${most.toFixed(1)} 公尺`);
   return touched;
 }
@@ -300,7 +391,7 @@ export function carveUnder(points, { grid, touched, gap = 1.6 }) {
   let count = 0;
   for (let k = 0; k < points.length; k += 4) {
     const r = points[k + 3] + 2;
-    const top = points[k + 2] - gap;
+    const top = Math.max(points[k + 2] - gap, FLOOR);
     for (let gz = Math.floor((points[k + 1] - r - z0) / cell); gz <= Math.floor((points[k + 1] + r - z0) / cell) + 1; gz++) {
       for (let gx = Math.floor((points[k] - r - x0) / cell); gx <= Math.floor((points[k] + r - x0) / cell) + 1; gx++) {
         if (gx < 0 || gz < 0 || gx >= cols || gz >= rows) continue;

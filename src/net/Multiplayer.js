@@ -1,6 +1,6 @@
 import { swimStateAt } from '../player/Swimming.js'; // [游泳]
 import { CanvasTexture, Group, Matrix4, Mesh, Quaternion, Sprite, SpriteMaterial, Vector3 } from 'three';
-import { CharacterModel } from '../player/CharacterModel.js';
+import { HeroCharacter } from '../player/hero/HeroCharacter.js'; // [主角模型]
 import { CAR_TYPES } from '../vehicles/carTypes.js';
 import { createVehicleMaterials, getVehicleModel, getWheelGeometry } from '../vehicles/VehicleModel.js';
 import { lookColors } from '../game/Outfits.js';
@@ -215,7 +215,7 @@ class Avatar {
     this.scene = scene;
     this.id = info.id;
     this.name = info.name;
-    this.character = new CharacterModel({ colors: info.look ?? null });
+    this.character = new HeroCharacter({ colors: info.look ?? null });
     this.character.root.visible = false;
     scene.add(this.character.root);
     this.fake = { position: new Vector3(), velocity: new Vector3(), moveDirection: new Vector3(), hasMoveInput: false, onGround: true };
@@ -245,7 +245,7 @@ class Avatar {
     holder.position.set(0, -0.285, -0.02);
     holder.rotation.x = -Math.PI / 2;
     holder.add(makeWeaponModel(want));
-    this.character.rightArm.elbow.add(holder);
+    this.character.rightArm.grip.add(holder);
     this.weapon = holder;
   }
 
@@ -254,7 +254,7 @@ class Avatar {
     const ch = this.character;
     const R = ch.rightArm;
     const L = ch.leftArm;
-    const lean = ch.torso.rotation.x;
+    const lean = ch.steady(1);
     this.swing = Math.max(0, this.swing - dt / 0.36);
     if (WEAPON[this.weaponId]?.kind === 'gun') {
       const yaw = this.state.yaw ?? 0;
@@ -353,6 +353,7 @@ class Avatar {
       elbows: [ch.leftArm.elbow, ch.rightArm.elbow],
       body: ch.body,
       torso: ch.torso,
+      owner: ch,
     };
     const root = seatRoot(model, spec, seat);
     if (!root) return;

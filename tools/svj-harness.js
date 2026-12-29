@@ -46,6 +46,13 @@ export function step(n, { dt = 1 / 60, render = false } = {}) {
   timer.getDelta = () => dt;
   if (!render) {
     renderer.render = () => {};
+    // 天空的環境光還是要真的畫，不然陰影裡會變全黑
+    const env = g.environment;
+    env.refreshEnvironment = () => {
+      renderer.render = draw;
+      Object.getPrototypeOf(env).refreshEnvironment.call(env);
+      renderer.render = () => {};
+    };
     g.cockpit.renderMirrors = () => {};
   }
   try {
@@ -53,6 +60,7 @@ export function step(n, { dt = 1 / 60, render = false } = {}) {
   } finally {
     timer.getDelta = getDelta;
     renderer.render = draw;
+    delete g.environment.refreshEnvironment;
     g.cockpit.renderMirrors = mirrors;
   }
 }

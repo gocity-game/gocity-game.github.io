@@ -20,6 +20,7 @@ const RULES = [
   { test: /^Arcades /, far: 1000 },
   { test: /^Lawns /, far: 1600 },
   { test: /^Markings /, far: 1000 },
+  { test: /^Lanterns /, far: 900 },
 ];
 
 export class DetailCuller {
@@ -38,6 +39,7 @@ export class DetailCuller {
       for (const child of object.children) visit(child);
     };
     visit(root);
+    this.scale = 1; // [畫面] 畫質等級：距離的倍數
     this._tick = 0;
     this.hiddenCount = 0;
   }
@@ -49,7 +51,7 @@ export class DetailCuller {
     for (const item of this.items) {
       const dx = Math.max(item.minX - x, 0, x - item.maxX);
       const dz = Math.max(item.minZ - z, 0, z - item.maxZ);
-      const far = Math.hypot(dx, dz) > item.far;
+      const far = Math.hypot(dx, dz) > item.far * this.scale;
       if (far !== item.hidden) {
         item.hidden = far;
         item.object.visible = !far;

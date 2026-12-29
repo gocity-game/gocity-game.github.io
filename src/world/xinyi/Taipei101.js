@@ -1,3 +1,4 @@
+import { patchFacade } from '../../render/facade.js';
 import { BoxGeometry, BufferGeometry, CylinderGeometry, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial, SphereGeometry } from 'three';
 import { FACADE_LAYOUT } from '../textures.js';
 
@@ -228,6 +229,7 @@ export function buildTaipei101(tower, { textures, heightAt, date = new Date() })
     roughness: 1,
     metalness: 0.55,
   });
+  patchFacade(glass, 'tower'); // [畫面]
   const metal = new MeshStandardMaterial({ color: '#9fb2a8', roughness: 0.55, metalness: 0.35 });
   const glow = new MeshStandardMaterial({ color: '#c3d2ca', roughness: 0.5, metalness: 0.2, emissive: WEEKDAY_COLORS[date.getDay()], emissiveIntensity: 0 });
   const gold = new MeshStandardMaterial({ color: '#c9b36a', roughness: 0.4, metalness: 0.65 });

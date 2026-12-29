@@ -1,3 +1,4 @@
+import { addNightFill } from '../utils/nightFill.js';
 import { AdditiveBlending, Color, DoubleSide, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial } from 'three';
 import { CAR_TYPES } from './carTypes.js';
 import { getDecalTexture } from './decals.js';
@@ -89,13 +90,15 @@ export function createVehicleMaterials() {
       .replace('#include <color_fragment>', 'diffuseColor.rgb *= tailColor * vColor.r + headColor * vColor.g + signColor * vColor.b;');
   };
   lights.customProgramCacheKey = () => 'vehicle-light-channels';
-  return {
+  const materials = {
     // 車漆有一層亮光漆（clearcoat），會反射天空
     // 車身是一層殼：陰影要用兩面都畫，車頂才擋得住照進車廂的陽光（預設只畫背面，車內會被照亮）
-    paint: new MeshPhysicalMaterial({ color: '#ffffff', metalness: 0.3, roughness: 0.36, clearcoat: 0.65, clearcoatRoughness: 0.1, shadowSide: DoubleSide }),
+    paint: new MeshPhysicalMaterial({ color: '#ffffff', metalness: 0.45, roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.04, shadowSide: DoubleSide }),
     trim: new MeshStandardMaterial({ vertexColors: true, map: decals, metalness: 0.12, roughness: 0.55, shadowSide: DoubleSide }),
     glass: new MeshStandardMaterial({ vertexColors: true, metalness: 0.4, roughness: 0.07 }),
     wheel: new MeshStandardMaterial({ vertexColors: true, metalness: 0.45, roughness: 0.42 }),
     lights,
   };
+  for (const key of ['paint', 'trim', 'wheel']) addNightFill(materials[key]); // [畫面] 晚上看得出車身的顏色
+  return materials;
 }

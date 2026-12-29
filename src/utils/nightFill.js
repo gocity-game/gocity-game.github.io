@@ -9,12 +9,15 @@ export const nightFill = { value: new Color(0, 0, 0) };
 
 /** 讓材質在晚上多一點補光（亮度依物體本身的顏色，所以不會變成一片平平的顏色） */
 export function addNightFill(material) {
-  material.onBeforeCompile = (shader) => {
+  const before = material.onBeforeCompile;
+  const key = material.customProgramCacheKey();
+  material.onBeforeCompile = (shader, renderer) => {
+    before.call(material, shader, renderer);
     shader.uniforms.nightFill = nightFill;
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform vec3 nightFill;')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += diffuseColor.rgb * nightFill;');
   };
-  material.customProgramCacheKey = () => 'nightFill';
+  material.customProgramCacheKey = () => `${key}|nightFill`;
   return material;
 }

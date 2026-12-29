@@ -17,6 +17,8 @@ import { nightFill } from '../utils/nightFill.js';
 
 const NIGHT_FILL = new Color(0.17, 0.18, 0.22); // 晚上人物補光的顏色（偏冷的月光色）
 
+const CITY_GLOW = new Color(0.05, 0.066, 0.11); // [畫面] 晴朗的夜空：深藍
+const CITY_GLOW_CLOUDY = new Color(0.125, 0.115, 0.125); // 雲層會映出城市的燈光
 const SUNRISE = 6.0; // 日出時間
 const SUNSET = 18.5; // 日落時間
 const MAX_SUN_ELEVATION = 62; // 中午太陽最高的仰角（度）
@@ -32,21 +34,21 @@ const ENV_REFRESH_INTERVAL = 1.2; // 環境反射最快多久重做一次（秒�
  * lights 城市燈光（0 關～1 全開：窗戶、路燈、車燈）
  */
 // [夜間道路] 晚上的環境光、曝光比以前高一點（路面和人行道的邊界看得出來，但還是晚上）
-const NIGHT = { sun: '#a3b4ff', sunIntensity: 0.6, sky: '#4a5d8c', ground: '#2f2a24', hemi: 1.05, fog: '#111a2b', fogDensity: 0.0009, exposure: 0.8, env: 0.08, lights: 1 };
+const NIGHT = { sun: '#a3b4ff', sunIntensity: 0.6, sky: '#4a5d8c', ground: '#2f2a24', hemi: 1.5, fog: '#1a2233', fogDensity: 0.0009, exposure: 0.92, env: 0.6, lights: 1 };
 const KEYFRAMES = [
   { hour: 0, ...NIGHT },
   { hour: 4.9, ...NIGHT },
   { hour: 6.1, sun: '#ffb27a', sunIntensity: 1.8, sky: '#8fa3c9', ground: '#4b3e34', hemi: 0.38, fog: '#cf9f86', fogDensity: 0.0008, exposure: 0.66, env: 0.22, lights: 0.45 },
-  { hour: 7.4, sun: '#ffe1bf', sunIntensity: 3.9, sky: '#c7daf4', ground: '#665848', hemi: 0.3, fog: '#c3cfdb', fogDensity: 0.0006, exposure: 0.6, env: 0.34, lights: 0 },
-  { hour: 12, sun: '#fff3df', sunIntensity: 4.6, sky: '#d6e6ff', ground: '#6b5d4c', hemi: 0.3, fog: '#b4c8dc', fogDensity: 0.00055, exposure: 0.6, env: 0.38, lights: 0 },
-  { hour: 16.6, sun: '#ffe7c6', sunIntensity: 4.2, sky: '#cfdcf3', ground: '#6a5a48', hemi: 0.3, fog: '#bac7d5', fogDensity: 0.00058, exposure: 0.6, env: 0.36, lights: 0 },
+  { hour: 7.4, sun: '#ffe1bf', sunIntensity: 3.9, sky: '#c7daf4', ground: '#665848', hemi: 0.55, fog: '#c3cfdb', fogDensity: 0.0006, exposure: 0.6, env: 0.48, lights: 0 },
+  { hour: 12, sun: '#fff3df', sunIntensity: 4.6, sky: '#d6e6ff', ground: '#6b5d4c', hemi: 0.55, fog: '#b4c8dc', fogDensity: 0.00055, exposure: 0.6, env: 0.52, lights: 0 },
+  { hour: 16.6, sun: '#ffe7c6', sunIntensity: 4.2, sky: '#cfdcf3', ground: '#6a5a48', hemi: 0.55, fog: '#bac7d5', fogDensity: 0.00058, exposure: 0.6, env: 0.5, lights: 0 },
   { hour: 17.9, sun: '#ff9d5e', sunIntensity: 2.2, sky: '#9ba7c5', ground: '#5a4637', hemi: 0.33, fog: '#d59c7e', fogDensity: 0.0007, exposure: 0.64, env: 0.24, lights: 0.2 },
-  { hour: 18.9, sun: '#a3b4ff', sunIntensity: 0.5, sky: '#4c5c86', ground: '#2d2822', hemi: 0.9, fog: '#28314a', fogDensity: 0.00085, exposure: 0.77, env: 0.09, lights: 0.92 }, // [夜間道路] 稍微亮一點
+  { hour: 18.9, sun: '#a3b4ff', sunIntensity: 0.5, sky: '#4c5c86', ground: '#2d2822', hemi: 1.25, fog: '#28314a', fogDensity: 0.00085, exposure: 0.86, env: 0.5, lights: 0.92 }, // [夜間道路] 稍微亮一點
   { hour: 24, ...NIGHT },
 ].map((key) => ({ ...key, sun: new Color(key.sun), sky: new Color(key.sky), ground: new Color(key.ground), fog: new Color(key.fog) }));
 
 const OVERCAST_FOG = new Color('#8f98a3'); // 陰天的霧是灰色
-const OVERCAST_FOG_NIGHT = new Color('#1d222b');
+const OVERCAST_FOG_NIGHT = new Color('#3a3835'); // [畫面] 霧氣被路燈照成暖灰色
 const OVERCAST_SKY = new Color('#b3bac2'); // 陰天的環境光偏灰
 
 /**
@@ -138,6 +140,7 @@ export class DayNight {
     const skyUniforms = env.sky.material.uniforms;
     skyUniforms.skyDim.value = 1 - this.overcast * 0.45 - this.rain * 0.2;
     skyUniforms.skyGrey.value = this.overcast * 0.8;
+    skyUniforms.skyGlow.value.copy(CITY_GLOW).lerp(CITY_GLOW_CLOUDY, this.overcast).multiplyScalar(this.lights); // [畫面] 城市的光映在夜空
 
     const fog = this.scene.fog;
     fog.color.copy(key.fog).lerp(this.lights > 0.5 ? OVERCAST_FOG_NIGHT : OVERCAST_FOG, this.overcast * 0.7);
@@ -149,7 +152,7 @@ export class DayNight {
 
     // 城市燈光：天色暗了（或很陰的天）就亮起來
     this.lights = clamp(key.lights + this.overcast * 0.3 * (1 - key.lights), 0, 1);
-    for (const material of this.windowMaterials) material.emissiveIntensity = this.lights * 1.4;
+    for (const material of this.windowMaterials) material.emissiveIntensity = this.lights * 1.4 * (material.userData.glow ?? 1);
     nightFill.value.copy(NIGHT_FILL).multiplyScalar(this.lights);
     if (this.lampMaterial) this.lampMaterial.emissiveIntensity = 0.25 + this.lights * 3.2;
 

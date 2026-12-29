@@ -20,6 +20,7 @@ function defaults() {
     worn: [], // [我的東西] 戴在身上的東西（Belongings.js 的名稱）
     phoneCase: null, // [我的東西] 手機殼的顏色
     homePaid: 0, // 家是花多少錢買的（0 = 一開始分配的租屋；搬家時買的房子可以用八成賣掉）
+    hero: 1, // [主角模型] 已經換成新的主角（舊存檔第一次打開時換上新的招牌穿搭，衣櫃裡的衣服都還在）
     outfit: null, // 身上穿的衣服（Outfits.js 的 id；null = 原本的衣服）
     wardrobe: [], // 買過的衣服和配件（Outfits.js 的 id）
     gear: null, // 身上的配件：鞋子＋包包（Outfits.js 的 GEAR id；null = 衣服原本的鞋子、背包）
@@ -91,6 +92,11 @@ export class SaveGame {
       return base;
     }
     const data = { ...base, ...saved };
+    if (!saved.hero) {
+      data.outfit = null;
+      data.gear = null;
+    }
+    data.hero = 1;
     data.stats = { ...base.stats, ...(saved.stats ?? {}) };
     data.settings = { ...base.settings, ...(saved.settings ?? {}) };
     data.items = { ...(saved.items ?? {}) };

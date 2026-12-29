@@ -78,12 +78,16 @@ export class World {
       if (this.useRegion) {
         // [北台灣] 信義區外面：台北、新北、基隆、桃園、新竹、宜蘭（邊走邊載入）
         try {
+          if (!manifest) throw new Error('讀不到 manifest.json');
           const coarse = window.matchMedia?.('(pointer: coarse)')?.matches;
           this.region = new RegionWorld(this, { base: regionBase, quality: coarse ? 'low' : 'high', manifest });
           await this.region.init(report);
         } catch (error) {
           console.warn('[北台灣] 地圖讀不到，只用信義區：', error);
           this.region = null;
+          // 高架的快速道路也在這份地圖裡：告訴玩家為什麼不見了
+          await report(0.98, '網路不穩：信義區外面和高架道路這次沒有載入，重新整理網頁可以再試一次');
+          await new Promise((ok) => setTimeout(ok, 4000));
         }
       }
       return;

@@ -1,0 +1,148 @@
+/* [畫面] 遊戲中介面和選單的統一外觀（電腦版；手機的位置和大小由 touch.css 決定） */
+
+:root {
+  --panel: linear-gradient(160deg, rgba(20, 28, 46, 0.72), rgba(8, 12, 22, 0.66));
+  --panel-border: rgba(255, 255, 255, 0.14);
+  --panel-shadow: 0 8px 28px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.hud-stats,
+.hud-hint,
+.hud-prompt,
+.hud-mission,
+.toast {
+  box-shadow: var(--panel-shadow);
+}
+
+.hud-brand,
+.hud-money {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px rgba(6, 10, 18, 0.38);
+}
+
+.hud-health {
+  height: 9px;
+  border-color: rgba(255, 255, 255, 0.4);
+  border-radius: 999px;
+}
+
+.minimap {
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 0 0 4px rgba(8, 12, 22, 0.5), 0 10px 28px rgba(0, 0, 0, 0.5);
+}
+
+/* 提示訊息：不要蓋到右上角的資訊 */
+.toast {
+  max-width: min(480px, calc(100vw - 32px));
+  border-radius: 14px;
+  background: linear-gradient(160deg, rgba(24, 32, 52, 0.94), rgba(10, 14, 26, 0.94));
+  line-height: 1.5;
+}
+
+@media (min-width: 721px) and (max-width: 1240px) {
+  #app:not(.is-touch) .toast {
+    top: 176px;
+  }
+}
+
+/* 圓形時速表：外圈跟著車速變長，越快越紅 */
+#app:not(.is-touch) .hud-speed {
+  --rate: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 1px;
+  width: 128px;
+  height: 128px;
+  padding: 0;
+  border-radius: 50%;
+  isolation: isolate;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+}
+
+#app:not(.is-touch) .hud-speed::before {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  z-index: -1;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 225deg,
+    color-mix(in srgb, #ff4a3a calc(var(--rate) * 100%), var(--accent)) calc(var(--rate) * 270deg),
+    rgba(255, 255, 255, 0.13) 0 270deg,
+    transparent 0
+  );
+  mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px));
+}
+
+#app:not(.is-touch) .hud-speed-value {
+  min-width: 0;
+  font-size: 42px;
+  text-align: center;
+}
+
+#app:not(.is-touch) .hud-speed-unit {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+#app:not(.is-touch) .hud-gear {
+  margin: 3px 0 0;
+}
+
+/* 按鍵說明：放不下時排成兩行，其他東西往上讓 */
+@media (min-width: 721px) and (max-width: 1500px) {
+  #app:not(.is-touch) .hud-hint {
+    bottom: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 5px 12px;
+    width: max-content;
+    max-width: calc(100vw - 28px);
+    padding: 7px 14px;
+    border-radius: 16px;
+    font-size: 12px;
+  }
+
+  #app:not(.is-touch) .minimap {
+    bottom: 104px;
+  }
+
+  #app:not(.is-touch) .map-credit {
+    bottom: 80px;
+  }
+
+  #app:not(.is-touch) .hud-prompt,
+  #app:not(.is-touch) .hud-speed {
+    bottom: 104px;
+  }
+}
+
+/* 選單、設定 */
+.settings {
+  backdrop-filter: blur(10px) saturate(1.15);
+}
+
+.settings-card {
+  width: min(560px, 100%);
+  border-radius: 20px;
+  background: linear-gradient(165deg, rgba(24, 32, 52, 0.97), rgba(9, 13, 24, 0.97));
+}
+
+.settings-buttons button {
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.settings-buttons button:active {
+  transform: scale(0.96);
+}
+
+/* 手機橫放：提示訊息放在右上角按鈕的下面，不蓋住錢和生命值 */
+@media (max-height: 500px) and (orientation: landscape) {
+  .is-touch .toast {
+    top: 134px;
+    max-width: min(420px, 52vw);
+    padding: 7px 14px;
+    font-size: 13px;
+  }
+}

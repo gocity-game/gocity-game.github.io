@@ -1,6 +1,7 @@
 import { planRoute, routeLength } from '../ui/Minimap.js';
 import { clamp, wrapAngle } from '../utils/math.js';
 import { RegionRouter } from '../world/region/RegionRouter.js';
+import { nearbyLost } from './mapTrouble.js';
 import '../ui/bigmap.css';
 
 /**
@@ -57,6 +58,10 @@ export class Navigation {
     const graph = game.world.graph;
     this._router = graph ? new GraphRouter(graph) : new GridRouter(game.world.layout);
     this.wide = game.world.region ? new RegionRouter(game.world.region) : null; // [北台灣] 整個北台灣的路網（用到才下載）
+    if (game.world.region) {
+      // [北台灣] 前面的路沒有載入：說清楚為什麼
+      game.world.region.onTrouble = (offline) => game.hud.showToast(nearbyLost(offline), 6000);
+    }
     const doors = game.world.region?.doors;
     if (doors) doors.roadAt = (x, z) => (this.wide.ready ? this.wide.roadName(x, z) : undefined); // 外面的店名、地址用的路名
     this._waiting = false; // [北台灣] 目的地設好了，還在等路網下載

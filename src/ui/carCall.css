@@ -1,0 +1,23 @@
+/* [送車] 電話 →「送車服務」的選車卡片（見 CarCall.js） */
+.carcall {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-height: 100%;
+}
+.carcall .gophone-notice-icon {
+  flex: none;
+  font-size: 2.6em;
+}
+.carcall-list {
+  flex: 0 1 auto;
+  align-self: stretch;
+  margin-bottom: 0.9em;
+}
+.carcall > .gophone-btn {
+  flex: none;
+}
+.gophone-device.is-landscape .carcall .gophone-notice-icon {
+  display: none;
+}

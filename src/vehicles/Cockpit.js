@@ -26,6 +26,7 @@ import { PartBuilder, clipPolygonY, fullOutline, loft } from './PartBuilder.js';
 import { engineState } from './engine.js';
 import { rgb } from './models/common.js';
 import { clamp, damp, lerp } from '../utils/math.js';
+import { useSleeve } from '../player/hero/sleeve.js'; // [主角模型]
 
 const UP = new Vector3(0, 1, 0);
 const IDENTITY = new Matrix4();
@@ -573,10 +574,10 @@ export class Cockpit {
       lining: cabinShadows(new MeshStandardMaterial({ vertexColors: true, side: BackSide, roughness: 0.92, metalness: 0, envMapIntensity: 0.4, ...inside })),
       cabin: cabinShadows(new MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.06, envMapIntensity: 0.45, ...inside })),
       skin: cabinShadows(new MeshStandardMaterial({ color: '#e2b48d', roughness: 0.7, envMapIntensity: 0.5, ...inside })),
-      sleeve: cabinShadows(new MeshStandardMaterial({ color: '#e8613c', roughness: 0.85, envMapIntensity: 0.5, ...inside })),
+      sleeve: useSleeve(cabinShadows(new MeshStandardMaterial({ roughness: 0.85, envMapIntensity: 0.5, ...inside }))),
       // 騎機車時手在車外，不用打折
       skinOpen: new MeshStandardMaterial({ color: '#e2b48d', roughness: 0.7, envMapIntensity: 0.5 }),
-      sleeveOpen: new MeshStandardMaterial({ color: '#e8613c', roughness: 0.85, envMapIntensity: 0.5 }),
+      sleeveOpen: useSleeve(new MeshStandardMaterial({ roughness: 0.85, envMapIntensity: 0.5 })),
       needle: new MeshBasicMaterial({ color: '#ff5a26', toneMapped: false }),
       hubCap: new MeshBasicMaterial({ color: '#1b1d20', toneMapped: false }),
       cluster: new MeshBasicMaterial({ map: this.cluster.texture, toneMapped: false }),

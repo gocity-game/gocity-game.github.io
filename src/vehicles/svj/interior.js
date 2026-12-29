@@ -536,7 +536,7 @@ export function buildInterior() {
   // ======== 遮陽板、車內後照鏡的支架 ========
   for (const x of [DRIVER_X, -DRIVER_X]) {
     const z = -0.03;
-    b.obox('alcantara', [x, TOP(z) - 0.022, z], [0.16, 0, 0], [0, 0.007, 0], [0, -0.004, 0.08]);
+    b.obox('alcantara', [x, TOP(z) - 0.058, z], [0.16, 0, 0], [0, 0.007, 0], [0, -0.004, 0.08]);
   }
   {
     const r = REARVIEW;

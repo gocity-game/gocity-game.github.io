@@ -1,6 +1,8 @@
 import { USES } from '../game/Places.js';
 import { NAV_COLOR, formatDistance } from '../game/Navigation.js';
 import { clamp } from '../utils/math.js';
+import { findTaipei101 } from '../world/xinyi/Taipei101.js'; // [地標標誌]
+import { latLonText } from '../utils/geo.js'; // [經緯度]
 import './bigmap.css';
 
 /**
@@ -43,6 +45,7 @@ const PAN_KEYS = {
 
 /** 標誌分類（左邊可以開關）：越前面越重要，太擠時先畫；地圖縮得比 minZoom 小就先不畫 */
 const GROUPS = [
+  { id: 'landmark', label: '地標', uses: ['landmark'], show: true, minZoom: 0, icon: '101', color: '#2fd6b4' }, // [地標標誌] 台北 101 塔身
   { id: 'airport', label: '松山機場', uses: ['airport'], show: true, minZoom: 0 }, // [機場] 航廈和停機坪（開飛機）：地圖縮到最小也看得到
   { id: 'health', label: '醫院／診所／藥局', uses: ['hospital', 'clinic', 'pharmacy'], show: true, minZoom: 0 },
   { id: 'safety', label: '警察局／消防局', uses: ['police', 'fire'], show: true, minZoom: 0 },
@@ -170,7 +173,7 @@ export class BigMap {
       const chip = button('', 'bigmap-chip', () => this._toggleGroup(group, chip));
       const number = span('bigmap-chip-count', String(count));
       this._chipCounts.set(group.id, number);
-      chip.append(dot(use.color, use.icon || use.label[0]), span('', group.label), number);
+      chip.append(dot(group.color ?? use.color, group.icon ?? (use.icon || use.label[0])), span('', group.label), number);
       chip.classList.toggle('is-off', !this._visible.has(group.id));
       legendList.append(chip);
     }
@@ -675,12 +678,14 @@ export class BigMap {
     el.popupDot.style.background = item.color;
     el.popupDot.style.color = inkFor(item.color);
     el.popupDot.textContent = item.icon ?? '';
+    el.popupDot.style.fontSize = item.icon?.length > 2 ? '11px' : '';
     el.popupTitle.textContent = item.name;
     el.popupType.textContent = item.type ?? '';
     const p = game._worldPosition();
     const straight = Math.hypot((item.tx ?? item.x) - p.x, (item.tz ?? item.z) - p.z);
     const lines = [];
     if (item.address) lines.push(div('', `地址：${item.address}`));
+    if (game.world.mapName === 'xinyi') lines.push(this._latLonLine(item)); // [經緯度]
     if (beyond) lines.push(div('', '這裡在地圖範圍外面，沒辦法導航'));
     else if (loading) lines.push(div('', `直線 ${formatDistance(straight)}。正在載入北台灣的道路…`)); // [北台灣]
     else if (!preview && game.navigation.wide?.failed) lines.push(div('', `直線 ${formatDistance(straight)}。道路資料下載失敗，檢查網路後再點一次`)); // [北台灣]
@@ -707,6 +712,18 @@ export class BigMap {
     const jailed = Boolean(game.police?.jail.active); // [逃獄]
     el.warp.textContent = jailed ? '✦ 逃獄，傳送到這裡' : '✦ 傳送到這裡';
     el.warp.hidden = !game.teleporter?.owned || beyond; // [傳送陣] 有傳送陣才出現；找不到路線的地方也可以傳送
+  }
+
+  /** [經緯度] 真實位置，按「複製」可以直接貼到 Google 地圖 */
+  _latLonLine(item) {
+    const text = latLonText(item.x, item.z);
+    const line = div('bigmap-popup-latlon');
+    const copy = button('複製', 'bigmap-copy', async () => {
+      const ok = await copyText(text);
+      copy.textContent = ok ? '已複製' : '不能複製，請手動選取';
+    }, '複製經緯度，可以貼到 Google 地圖');
+    line.append(span('', `經緯度：${text}`), copy);
+    return line;
   }
 
   _placePopup() {
@@ -1140,6 +1157,29 @@ function collectPlaces(world) {
       });
     }
   }
+  // [地標標誌] 台北 101：標在塔身的正中間（購物中心的標誌在門口，整棟建築的中心離塔身也有四十幾公尺）
+  const tower = world.map?.buildings ? findTaipei101(world.map) : null;
+  if (tower) {
+    // 導航到離塔身最近的 101 大門（塔身中間走不進去）
+    const doors = (world.doors ?? []).filter((door) => !door.region && door.name?.startsWith('台北101'));
+    const away = (door) => Math.hypot(door.x - tower.cx, door.z - tower.cz);
+    const door = doors.sort((a, b) => away(a) - away(b))[0];
+    places.push({
+      kind: 'place',
+      key: 'taipei101',
+      x: tower.cx,
+      z: tower.cz,
+      tx: door?.ax ?? door?.x ?? tower.cx,
+      tz: door?.az ?? door?.z ?? tower.cz,
+      name: '台北 101 塔身',
+      type: '地標（塔身的正中間）',
+      address: '信義路五段7號', // 真實的地址（遊戲的門牌是照最近的路編的）
+      icon: groupOf.landmark.group.icon,
+      color: groupOf.landmark.group.color,
+      group: groupOf.landmark.group,
+      rank: groupOf.landmark.rank,
+    });
+  }
   // [機場] 停機坪：走到飛機旁邊按 F 可以開飛機（標在登機門那一排中間）
   const gates = world.map?.aeroways?.gates;
   const airport = USES.airport;
@@ -1202,6 +1242,24 @@ function inkFor(color) {
 
 const screenCell = (ix, iy) => (ix + 512) * 4096 + (iy + 512);
 
+/** 複製文字；兩種方法都不行時回傳 false */
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // 瀏覽器不給用剪貼簿 API（例如內嵌的瀏覽器）：改用選取文字再複製的舊方法
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.style.cssText = 'position:fixed;opacity:0';
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
+  }
+}
+
 function div(className, text) {
   const el = document.createElement('div');
   if (className) el.className = className;
@@ -1231,6 +1289,7 @@ function button(text, className, onClick, title = '') {
 
 function dot(color, icon) {
   const el = span('bigmap-dot', icon);
+  if (icon?.length > 2) el.style.fontSize = '8px'; // [地標標誌] 三個字才放得進圓圈
   el.style.background = color;
   el.style.color = inkFor(color);
   return el;

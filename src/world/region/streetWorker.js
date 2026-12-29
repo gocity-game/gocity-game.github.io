@@ -7,7 +7,7 @@ import { prepareStreetTile } from './streetTile.js';
 
 const KEEP = 24; // 解開的格子留幾個（開車往前時，旁邊的格子會重複用到）
 let cfg = null;
-let points = null; // 紅綠燈、斑馬線、樹、公車站牌
+let points = null; // 紅綠燈、斑馬線、樹、公車站牌（readPoints）
 const tiles = new Map(); // "i,j" → Promise（解開的格子；沒有這一格是 null）
 let queue = Promise.resolve();
 
@@ -15,7 +15,7 @@ self.onmessage = (event) => {
   const msg = event.data;
   if (msg.type === 'init') {
     cfg = { ...msg, available: new Set(msg.available) };
-    points = fetchBytes(cfg.base + cfg.street).then(readStreetPoints);
+    readPoints().catch(() => {}); // 先下載；沒讀到的話，要用的時候再試
     return;
   }
   if (msg.type === 'load') {
@@ -27,13 +27,24 @@ self.onmessage = (event) => {
   }
 };
 
+/** 整個北台灣共用一個檔案。沒讀到：下次再試 */
+function readPoints() {
+  points ??= fetchBytes(cfg.base + cfg.street)
+    .then(readStreetPoints)
+    .catch((error) => {
+      points = null;
+      throw error;
+    });
+  return points;
+}
+
 async function load(i, j, walls) {
   const near = [];
   for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) near.push([i + di, j + dj]);
   const list = await Promise.all(near.map(([a, b]) => tile(a, b)));
   const window = new Map();
   list.forEach((t, k) => t && window.set(near[k].join(','), t));
-  return buildStreets({ i, j, tiles: window, cfg, points: await points, walls });
+  return buildStreets({ i, j, tiles: window, cfg, points: await readPoints(), walls });
 }
 
 function tile(i, j) {
@@ -51,5 +62,5 @@ function tile(i, j) {
 
 async function read(i, j) {
   if (!cfg.available.has(`${i},${j}`)) return null;
-  return prepareStreetTile(await fetchBytes(`${cfg.base}t/${i}_${j}.bin`), i, j, cfg, await points);
+  return prepareStreetTile(await fetchBytes(`${cfg.base}t/${i}_${j}.bin`, { keep: true }), i, j, cfg, await readPoints());
 }

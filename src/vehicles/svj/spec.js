@@ -81,7 +81,7 @@ export const SVJ_SPEC = {
   topSpeed: 1,
   speedoMax: 360,
   share: { parked: 0, traffic: 0 }, // 不會隨機出現在路邊或車流裡，只有玩家這一台
-  color: '#7cc42a', // 螳螂綠（亮黃綠色珍珠烤漆）
+  color: '#55c212', // 螳螂綠（亮黃綠色珍珠烤漆）
   plate: 4,
   drivetrain: SVJ_DRIVETRAIN,
 };

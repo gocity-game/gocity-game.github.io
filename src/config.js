@@ -148,7 +148,7 @@ export const CONFIG = {
   },
 
   graphics: {
-    maxPixelRatio: 1.5, // 高解析度螢幕最多使用的像素比例
+    maxPixelRatio: 2, // 高解析度螢幕最多使用的像素比例
     shadowDistance: 130, // 陰影覆蓋玩家周圍的範圍（公尺）
     adaptiveQuality: true, // 影格率太低時自動降低畫質
   },

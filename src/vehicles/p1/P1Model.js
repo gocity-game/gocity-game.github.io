@@ -1,3 +1,4 @@
+import { addNightFill } from '../../utils/nightFill.js';
 import { Color, ConeGeometry, Euler, Group, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, Quaternion, Vector3 } from 'three';
 import { MeshBuilder } from '../svj/geometry.js';
 import { createWheel } from '../svj/wheels.js';
@@ -17,6 +18,8 @@ import {
   buildRear,
   buildShell,
   buildWing,
+  sweep,
+  sweepBody,
 } from './body.js';
 import { CENTER_SCREEN, CLUSTER, CLUSTER_N, EYE, REARVIEW, ROOF_FRONT, STEERING, buildInterior } from './interior.js';
 import { P1Displays } from './displays.js';
@@ -66,7 +69,7 @@ const LIGHT_OFF = {
 const LIGHT_ON = {
   drl: new Color('#eef6ff'),
   beam: new Color('#fff8ec'),
-  tail: new Color('#d01820'),
+  tail: new Color('#ff2230'),
   brake: new Color('#ff3a36'),
   indicator: new Color('#ffa01c'),
   reverse: new Color('#f4f8ff'),
@@ -80,6 +83,8 @@ export class P1Model {
   constructor() {
     this.spec = P1_SPEC;
     this.materials = createP1Materials();
+    // [畫面] 晚上看得出車身的顏色和線條
+    for (const m of Object.values(this.materials)) if (m?.isMeshStandardMaterial && !m.transparent) addNightFill(m);
     const m = this.materials;
     this.group = new Group();
     this.group.name = 'P1';
@@ -117,6 +122,7 @@ export class P1Model {
     const flame = new ConeGeometry(EXHAUST.r * 0.8, 0.32, 16, 1, true);
     builder.place('flame', flame, [EXHAUST.x, EXHAUST.y, REAR + 0.2], new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2));
     flame.dispose();
+    sweepBody(builder); // 車頭、車尾俯視的弧度
     this._addMeshes(builder.build(), this.body);
 
     // ---- 駕駛艙 ----
@@ -146,6 +152,7 @@ export class P1Model {
     const wingBuilder = new MeshBuilder();
     buildWing(wingBuilder);
     buildWingLight(wingBuilder);
+    sweepBody(wingBuilder, WING_HOME);
     this._addMeshes(wingBuilder.build(), this.wing);
     // ---- 車頭的主動襟翼（左右各兩片）----
     this.flaps = [];
@@ -155,7 +162,7 @@ export class P1Model {
       const geometries = flapBuilder.build();
       for (const side of [1, -1]) {
         const pivot = new Group();
-        pivot.position.set(def.x * side, def.y, def.z);
+        pivot.position.set(def.x * side, def.y, def.z + sweep(def.x, def.y, def.z));
         this.body.add(pivot);
         this._addMeshes(geometries, pivot, false, false);
         this.flaps.push(pivot);
@@ -353,7 +360,7 @@ export class P1Model {
     Object.assign(L, state);
     mix(m.drl.color, LIGHT_OFF.drl, LIGHT_ON.drl, Math.max(L.drl, L.low * 0.7));
     mix(m.beam.color, LIGHT_OFF.beam, LIGHT_ON.beam, Math.max(L.low, L.high));
-    mix(m.tail.color, LIGHT_OFF.tail, LIGHT_ON.tail, Math.max(L.tail * 0.62, L.brake));
+    mix(m.tail.color, LIGHT_OFF.tail, LIGHT_ON.tail, Math.max(L.tail * 0.85, L.brake));
     mix(m.brake.color, LIGHT_OFF.brake, LIGHT_ON.brake, L.brake);
     mix(m.indicatorL.color, LIGHT_OFF.indicator, LIGHT_ON.indicator, L.left);
     mix(m.indicatorR.color, LIGHT_OFF.indicator, LIGHT_ON.indicator, L.right);

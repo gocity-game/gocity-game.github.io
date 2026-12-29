@@ -1,6 +1,7 @@
+import { addNightFill } from '../../utils/nightFill.js';
 import { Color, Euler, Group, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, Vector3 } from 'three';
 import { MeshBuilder } from './geometry.js';
-import { buildDetails, buildFront, buildRear, buildShell, MIRROR_HEAD, MIRROR_SIZE, MIRROR_YAW } from './body.js';
+import { buildDetails, buildFront, buildRear, buildShell, sweepBody, MIRROR_HEAD, MIRROR_SIZE, MIRROR_YAW } from './body.js';
 import { buildInterior, CENTER_SCREEN, CLUSTER, CLUSTER_N, EYE, REARVIEW, ROOF_FRONT, STACK_N, STEERING } from './interior.js';
 import { SvjDisplays } from './displays.js';
 import { buildLights } from './lights.js';
@@ -38,7 +39,7 @@ const LIGHT_OFF = {
 const LIGHT_ON = {
   drl: new Color('#eef6ff'),
   beam: new Color('#fff8ec'),
-  tail: new Color('#d01820'),
+  tail: new Color('#ff2230'),
   brake: new Color('#ff3a36'),
   indicator: new Color('#ffa01c'),
   reverse: new Color('#f4f8ff'),
@@ -48,6 +49,8 @@ export class SvjModel {
   constructor() {
     this.spec = SVJ_SPEC;
     this.materials = createSvjMaterials();
+    // [畫面] 晚上看得出車身的顏色和線條
+    for (const m of Object.values(this.materials)) if (m?.isMeshStandardMaterial && !m.transparent) addNightFill(m);
     const m = this.materials;
     this.group = new Group();
     this.group.name = 'SVJ';
@@ -67,6 +70,7 @@ export class SvjModel {
     buildRear(builder, rings);
     buildDetails(builder);
     buildLights(builder);
+    sweepBody(builder); // 車頭尖、車尾圓：整台車一起掃
     this._addMeshes(builder.build(), this.body);
 
     // ---- 駕駛艙（從車外隔著玻璃也看得到）----
@@ -260,7 +264,7 @@ export class SvjModel {
     Object.assign(L, state);
     mix(m.drl.color, LIGHT_OFF.drl, LIGHT_ON.drl, Math.max(L.drl, L.low * 0.7));
     mix(m.beam.color, LIGHT_OFF.beam, LIGHT_ON.beam, Math.max(L.low, L.high));
-    mix(m.tail.color, LIGHT_OFF.tail, LIGHT_ON.tail, Math.max(L.tail * 0.62, L.brake));
+    mix(m.tail.color, LIGHT_OFF.tail, LIGHT_ON.tail, Math.max(L.tail * 0.85, L.brake));
     mix(m.brake.color, LIGHT_OFF.brake, LIGHT_ON.brake, L.brake);
     mix(m.indicatorL.color, LIGHT_OFF.indicator, LIGHT_ON.indicator, L.left);
     mix(m.indicatorR.color, LIGHT_OFF.indicator, LIGHT_ON.indicator, L.right);

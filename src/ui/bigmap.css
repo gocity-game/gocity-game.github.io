@@ -461,3 +461,18 @@
     font-size: 11px;
   }
 }
+
+/* [經緯度] 卡片上的真實位置 */
+.bigmap-popup-latlon span {
+  user-select: text;
+}
+.bigmap-copy {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}

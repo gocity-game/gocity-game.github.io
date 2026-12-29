@@ -1,3 +1,4 @@
+import { buildLanterns } from './StreetLanterns.js';
 import { BufferAttribute, Color } from 'three';
 import { DetailCuller } from '../DetailCuller.js'; // [大地圖]
 import { Terrain } from '../Terrain.js';
@@ -179,7 +180,7 @@ export async function buildXinyiWorld(world, report) {
   }
   const forest = scatterHillForest(map, graph, footprints, heightAt, rand).filter((t) => !dug?.holes.has(t.x, t.z, 1.5)); // 隧道的引道裡不種樹
   for (const [key, list] of world._splitByRegion(forest, 600)) {
-    world.root.add(buildTrees(list, { rand, collision: null, castShadow: false, name: `HillForest ${key}` }));
+    world.root.add(buildTrees(list, { rand, collision: null, castShadow: false, name: `HillForest ${key}`, simple: true }));
   }
 
   await report(0.86, `設置 ${roads.lamps.length} 盞路燈…`);
@@ -197,6 +198,11 @@ export async function buildXinyiWorld(world, report) {
     }
     world.root.add(streetLights);
   }
+
+  // [畫面] 商圈街道上的燈籠
+  const lanterns = buildLanterns(graph, { heightAt: groundAt, footprints, roadArea, collision: world.collision, low });
+  world.windowMaterials.push(lanterns.material);
+  world.root.add(lanterns.group);
 
   await report(0.92, '安排每棟建築的大門與招牌…');
   const doorSet = buildDoors(map, { heightAt, surface: roads.surface, collision: world.collision, footprints, graph, seed: seed + 23 });

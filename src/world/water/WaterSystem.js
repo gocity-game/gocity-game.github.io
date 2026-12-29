@@ -14,7 +14,7 @@ const CORE_FLOW = 96; // 信義區水流圖每邊幾格
 const CORE_RIVER = 60000; // 這麼大（平方公尺）的水域才算是河
 
 // 倒影裡看不到（貼在地上）或太小的東西：不畫，倒影才不會拖慢遊戲（不能藏燈光，會害材質重新編譯）
-const FLAT = /^(Roads|Doors|DoorRig|Streets |Streetscape|RegionDoor|RegionSea|RegionTileSea|RegionRoads|RegionMarks|RegionDeckRoads|RegionDeckMarks|RegionRails|TerrainFlat|Airport|MetroEntrances|TrafficLights|Pedestrian_|StreetLightPools|HighwayLightPools|Rain|WaterRing|WaterDrops)/;
+const FLAT = /^(Roads|Doors|DoorRig|Streets |Streetscape|RegionDoor|RegionSea|RegionTileSea|RegionRoads|RegionMarks|RegionDeckRoads|RegionDeckMarks|RegionRails|TerrainFlat|Airport|MetroEntrances|TrafficLights|Pedestrian_|StreetLightPools|HighwayLightPools|Rain|WaterRing|WaterDrops|DriveEffects)/;
 const SEE_THROUGH = new Set(['streetLight', 'tree', 'trafficLight', 'person']);
 
 const _plane = new Plane();

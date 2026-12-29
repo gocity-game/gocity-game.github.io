@@ -4,6 +4,7 @@ import { createLampGeometry, createLampMaterials, createWallLampGeometry } from 
 import { foliageColor, getShared } from '../props/Trees.js';
 import { createRandom } from '../../utils/random.js';
 import { geometryOf } from './regionGeometry.js';
+import { again, fail, taken, TileWorker } from './TileWorker.js';
 
 /**
  * [北台灣街道] 玩家附近的格子換成和信義區一樣細緻的街道：路面、路口、人行道、斑馬線、停車格、路燈、行道樹。
@@ -42,7 +43,6 @@ export class RegionStreets {
     this.listeners = [];
     this.waiting = []; // 算好、等著組裝的格子
     this.job = null; // 正在組裝的格子
-    this.pending = 0;
     this.stats = { ready: 0, failed: 0 };
     this._tick = 0;
 
@@ -63,12 +63,15 @@ export class RegionStreets {
     this.leafMaterial = trees.foliageMaterial.clone();
     this.leafMaterial.clippingPlanes = null;
 
-    this.worker = new Worker(new URL('./streetWorker.js', import.meta.url), { type: 'module' });
-    this.worker.onmessage = (event) => this._onMessage(event.data);
-    this.worker.onerror = (event) => console.warn('[北台灣街道] 背景執行緒錯誤', event.message);
     const available = [];
     for (let k = 0; k < region.m.tiles.length; k += 2) available.push(`${region.m.tiles[k]},${region.m.tiles[k + 1]}`);
-    this.worker.postMessage({ ...init, type: 'init', street: file, available, signals: world.config.traffic.signals });
+    this.link = new TileWorker({
+      name: '北台灣街道',
+      init: { ...init, type: 'init', street: file, available, signals: world.config.traffic.signals },
+      open: () => new Worker(new URL('./streetWorker.js', import.meta.url), { type: 'module' }),
+      receive: (msg) => this._onMessage(msg),
+      lost: () => again(this.tiles, 'loading'),
+    });
     world.collision.addSurface((x, z, maxTop) => this.surfaceAt(x, z, maxTop));
   }
 
@@ -82,9 +85,15 @@ export class RegionStreets {
     }
   }
 
+  /** 還有幾格在背景執行緒那裡 */
+  get pending() {
+    return this.link.pending;
+  }
+
   // ---------------------------------------------------------------------------
   // 每一格畫面
   update(x, y, z) {
+    this.link.watch();
     const lamp = this.world.lampMaterial;
     if (lamp) this.lampHead.emissiveIntensity = lamp.emissiveIntensity;
     this._work();
@@ -106,7 +115,7 @@ export class RegionStreets {
     for (let i = Math.floor((x - R) / size); i <= Math.floor((x + R) / size); i++) {
       for (let j = Math.floor((z - R) / size); j <= Math.floor((z + R) / size); j++) {
         const key = tileKey(i, j);
-        if (this.tiles.has(key) || this.region.tiles.get(key)?.state !== 'ready') continue; // 先有地形和建築
+        if (taken(this.tiles.get(key)) || this.region.tiles.get(key)?.state !== 'ready') continue; // 先有地形和建築
         const d = near(i, j);
         if (d < bestD || (d === bestD && !best)) {
           best = { i, j, key };
@@ -115,10 +124,9 @@ export class RegionStreets {
       }
     }
     if (!best) return;
-    this.tiles.set(best.key, { ...best, state: 'loading', ox: best.i * size, oz: best.j * size });
-    this.pending++;
+    this.tiles.set(best.key, { ...best, state: 'loading', tries: this.tiles.get(best.key)?.tries ?? 0, ox: best.i * size, oz: best.j * size });
     const walls = this._walls(best.i, best.j);
-    this.worker.postMessage({ type: 'load', i: best.i, j: best.j, walls }, [walls.buffer]);
+    this.link.ask({ type: 'load', i: best.i, j: best.j, walls }, [walls.buffer]);
   }
 
   /** 這一格和旁邊一點點的牆（房子、護欄、橋墩；每個方塊 7 個數字，格子座標）：NPC 的車道要避開 */
@@ -155,13 +163,12 @@ export class RegionStreets {
   }
 
   _onMessage(msg) {
-    this.pending--;
     const t = this.tiles.get(tileKey(msg.i, msg.j));
     if (!t || t.state !== 'loading') return; // 等的時候已經走遠了
     if (msg.type === 'error') {
-      t.state = 'failed';
+      fail(t);
       this.stats.failed++;
-      console.warn(`[北台灣街道] 第 ${msg.i},${msg.j} 格做不出來：`, msg.error);
+      console.warn(`[北台灣街道] 第 ${msg.i},${msg.j} 格做不出來，等一下再試：`, msg.error);
       return;
     }
     t.state = 'waiting';

@@ -1,6 +1,7 @@
 import { CylinderGeometry, ExtrudeGeometry, Matrix4, Quaternion, Shape, SphereGeometry, Vector2, Vector3 } from 'three';
 import { curve, evalSection, loftPanel, smooth, cross, normalize, sub } from './geometry.js';
 import { SVJ_SPEC } from './spec.js';
+import { edgeX, face, foilSweep, recess, warpZ } from './shape.js';
 
 /**
  * 車身外型（原創的 V12 中置引擎超跑造型，自己建模；沒有任何真實廠牌的名稱或標誌）。
@@ -26,28 +27,28 @@ export const WINDOW_END = 0.6; // 側窗最後面的尖角
 
 // ---- 側面輪廓曲線 ----
 export const W = curve([
-  [FRONT, 0.7], [-2.43, 0.82], [-2.34, 0.905], [-2.18, 0.962], [-1.95, 0.99], [-1.39, 1.004], [-1.0, 0.996],
+  [FRONT, 0.905], [-2.4, 0.935], [-2.3, 0.955], [-2.15, 0.975], [-1.95, 0.992], [-1.39, 1.004], [-1.0, 0.996],
   [-0.75, 0.984], [-0.35, 0.966], [0.05, 0.97], [0.4, 0.995], [0.75, 1.03], [1.05, 1.049], [1.5, 1.049],
-  [1.88, 1.042], [2.15, 1.022], [2.36, 0.982], [REAR, 0.935],
+  [1.88, 1.036], [2.15, 1.005], [2.36, 0.965], [REAR, 0.94],
 ]);
 export const SH = curve([
-  [FRONT, 0.43], [-2.34, 0.555], [-2.1, 0.66], [-1.75, 0.745], [-1.39, 0.785], [-1.1, 0.776], [-0.8, 0.728],
+  [FRONT, 0.475], [-2.34, 0.555], [-2.1, 0.655], [-1.75, 0.722], [-1.39, 0.765], [-1.1, 0.752], [-0.8, 0.728],
   [-0.4, 0.668], [0.0, 0.645], [0.32, 0.65], [0.62, 0.72], [0.95, 0.83], [1.31, 0.878], [1.75, 0.872],
-  [2.15, 0.856], [REAR, 0.82],
+  [2.15, 0.85], [REAR, 0.825],
 ]);
 export const TOP = curve([
-  [FRONT, 0.468], [-2.42, 0.528], [-2.3, 0.574], [-2.1, 0.622], [-1.8, 0.67], [-1.5, 0.71], [-1.2, 0.752],
+  [FRONT, 0.488], [-2.42, 0.522], [-2.3, 0.565], [-2.1, 0.622], [-1.8, 0.67], [-1.5, 0.71], [-1.2, 0.752],
   [COWL, 0.79], [-0.56, 0.944], [HEADER, 1.098], [0.05, 1.128], [0.2, 1.136], [0.36, 1.132], [ROOF_END, 1.12],
-  [CABIN_END, 1.085], [0.95, 1.055], [1.35, 1.02], [1.8, 0.978], [2.2, 0.946], [REAR, 0.912],
+  [CABIN_END, 1.085], [0.95, 1.055], [1.35, 1.02], [1.8, 0.978], [2.2, 0.952], [REAR, 0.948],
 ]);
 // 腰線：葉子板稜線（車頭）、車窗下緣（車廂）、後葉子板頂（車尾）
 export const BELT_X = curve([
-  [FRONT, 0.6], [-2.34, 0.735], [-2.05, 0.8], [-1.4, 0.835], [COWL, 0.812], [-0.5, 0.818], [0.0, 0.816],
+  [FRONT, 0.79], [-2.34, 0.81], [-2.05, 0.825], [-1.4, 0.84], [COWL, 0.812], [-0.5, 0.818], [0.0, 0.816],
   [0.42, 0.806], [WINDOW_END, 0.8], [0.9, 0.87], [1.3, 0.905], [1.8, 0.902], [2.2, 0.88], [REAR, 0.85],
 ]);
 export const BELT_Y = curve([
-  [FRONT, 0.458], [-2.34, 0.585], [-2.05, 0.67], [-1.4, 0.762], [COWL, 0.832], [-0.6, 0.866], [0.0, 0.904],
-  [0.42, 0.944], [WINDOW_END, 0.966], [0.9, 0.985], [1.3, 0.982], [1.8, 0.958], [2.2, 0.938], [REAR, 0.902],
+  [FRONT, 0.522], [-2.34, 0.598], [-2.05, 0.692], [-1.7, 0.78], [-1.4, 0.822], [-1.2, 0.83], [COWL, 0.832], [-0.6, 0.866], [0.0, 0.904],
+  [0.42, 0.944], [WINDOW_END, 0.966], [0.9, 0.985], [1.3, 0.982], [1.8, 0.958], [2.2, 0.938], [REAR, 0.93],
 ]);
 // 關鍵點 11：車窗上緣（車廂），前後則是引擎蓋／引擎蓋板上一條平行於葉子板的線
 const RAIL_X = curve([
@@ -58,7 +59,7 @@ const RAIL_X = curve([
 const RAIL_Y = curve([
   [FRONT, 0.463], [-2.34, 0.582], [-2.05, 0.66], [-1.4, 0.748], [COWL, 0.838], [-0.6, 0.944], [HEADER, 1.064],
   [0.2, 1.084], [0.34, 1.074], [0.5, 1.008], [WINDOW_END, 0.97], [0.9, 0.99], [1.3, 0.988], [1.8, 0.962],
-  [2.2, 0.94], [REAR, 0.906],
+  [2.2, 0.942], [REAR, 0.938],
 ]);
 // 關鍵點 12：擋風玻璃與車頂的邊緣；引擎蓋板上是百葉窗的外緣
 const PIL_X = curve([
@@ -74,14 +75,15 @@ const PIL_DROP = curve([
 const MID_F = curve([[FRONT, 0.5], [CABIN_END, 0.5], [CABIN_END + 0.15, 0.3], [REAR, 0.3]]);
 
 // 輪拱：多邊形的開口（真車是六角形的輪拱），dz 相對於輪軸
-const FRONT_ARCH = curve([[-0.48, 0.2], [-0.41, 0.43], [-0.29, 0.665], [-0.12, 0.735], [0.15, 0.735], [0.32, 0.625], [0.43, 0.42], [0.49, 0.2]]);
-const REAR_ARCH = curve([[-0.52, 0.24], [-0.44, 0.48], [-0.3, 0.72], [-0.1, 0.792], [0.2, 0.792], [0.37, 0.665], [0.47, 0.44], [0.53, 0.24]]);
+const FRONT_ARCH = curve([[-0.48, 0.2], [-0.41, 0.43], [-0.3, 0.64], [-0.13, 0.715], [0.14, 0.715], [0.32, 0.615], [0.43, 0.42], [0.49, 0.2]]);
+const REAR_ARCH = curve([[-0.52, 0.24], [-0.44, 0.48], [-0.31, 0.69], [-0.12, 0.765], [0.16, 0.765], [0.34, 0.66], [0.45, 0.46], [0.53, 0.3]]);
 export const FRONT_ARCH_SPAN = [-0.48, 0.49];
 export const REAR_ARCH_SPAN = [-0.52, 0.53];
 
 /** 車身側面最下緣的高度（輪拱的地方往上挖空） */
 export function bottomY(z) {
-  let y = z < FA ? 0.16 : z > RA + 0.5 ? 0.3 : 0.135;
+  let y = z < FA ? 0.16 : z > RA + 0.5 ? 0.33 : 0.135;
+  if (z > RA + 0.5) y += 0.07 * smooth(RA + 0.5, REAR, z); // 車尾下緣往後慢慢翹起來
   const df = z - FA;
   if (df > FRONT_ARCH_SPAN[0] && df < FRONT_ARCH_SPAN[1]) y = Math.max(y, FRONT_ARCH(df));
   const dr = z - RA;
@@ -93,16 +95,16 @@ export const inRearArch = (z) => z - RA > REAR_ARCH_SPAN[0] && z - RA < REAR_ARC
 
 // 側面大進氣口：前緣是斜的（上面比較前面），從車門後面一路到後輪拱前
 export const INTAKE_DEPTH = 0.2;
-export const intakeStart = (t) => 0.4 - 0.15 * t; // t：0 下緣 → 1 上緣
+export const intakeStart = (y) => 0.05 + (y - 0.3) * 0.95; // 前緣是斜的：下面比較前面，往上往後
+export const intakeLow = (z) => 0.3 + 0.24 * (z - 0.05); // 下緣：車身色的刀片往後往上升
 export const INTAKE_END = RA + REAR_ARCH_SPAN[0] - 0.015;
 // 車頭兩側的大進氣口：包住車頭的轉角，到 FRONT_INTAKE_END 為止（後面是一道直的牆）
 export const FRONT_INTAKE_END = -2.17;
 export const FRONT_INTAKE_DEPTH = 0.11;
-const frontIntake = (z) => (z > FRONT_INTAKE_END + 0.006 ? 0 : FRONT_INTAKE_DEPTH * (1 - smooth(FRONT_INTAKE_END - 0.006, FRONT_INTAKE_END + 0.006, z)));
 // 車門下半部的導流凹槽（越往後越深，接到進氣口）
 const scoop = (z) => 0.045 * smooth(-0.85, 0.2, z) * (1 - smooth(0.42, 0.5, z));
 // 後葉子板上方的進氣口（側窗後面）
-export const UPPER_INTAKE = [0.7, 1.08];
+export const UPPER_INTAKE = [0.7, 1.24];
 const upperScoop = (z) => 0.07 * smooth(UPPER_INTAKE[0] - 0.04, UPPER_INTAKE[0] + 0.03, z) * (1 - smooth(UPPER_INTAKE[1] - 0.06, UPPER_INTAKE[1], z));
 
 export const CREASE_ROWS = new Set([1, 2, 7, 10, 11, 12]);
@@ -121,14 +123,19 @@ export function sectionKeys(z) {
   const lowY = (t) => lb + (sh - lb) * t;
   const sc = scoop(z);
   const us = upperScoop(z);
+  // 側面進氣口的上下緣剛好落在格線上（邊緣才不會有鋸齒）
+  const lf = smooth(-0.3, 0.05, z) * (1 - smooth(INTAKE_END, INTAKE_END + 0.012, z));
+  const yl = lowY(0.2) + (intakeLow(Math.max(0.05, z)) - lowY(0.2)) * lf;
+  const yu = lowY(0.87) + (sh - 0.036 - lowY(0.87)) * lf;
+  const mixY = (t, k) => lowY(t) + (yl + (yu - yl) * k - lowY(t)) * lf;
   const keys = [
     lip ? [w - 0.085, by] : [w - 0.1, Math.max(0.135, by)],
     lip ? [w - 0.012, by] : [w - 0.058, 0.175],
     lip ? [w - 0.012, by] : [w - 0.046, 0.255],
-    [w - 0.034, lowY(0.2)],
-    [w - 0.042 - sc, lowY(0.42)],
-    [w - 0.05 - sc * 1.15, lowY(0.66)],
-    [w - 0.026 - sc * 0.4, lowY(0.87)],
+    [w - 0.034, yl],
+    [w - 0.042 - sc, mixY(0.42, 0.33)],
+    [w - 0.05 - sc * 1.15, mixY(0.66, 0.68)],
+    [w - 0.026 - sc * 0.4, yu],
     [w, sh],
     [w - 0.036 - us * 0.5, sh + (byl - sh) * 0.36 - us * 0.3],
     [w + (bx - w) * 0.72 - us, sh + (byl - sh) * 0.78 - us * 0.5],
@@ -146,31 +153,23 @@ export function sectionKeys(z) {
     const cabinTop = TOP(COWL);
     const atCowl = (xc, yc) => [xc, yc - cabinTop + top];
     rail = blend(hood(0.07, 0.22), atCowl(RAIL_X(COWL), RAIL_Y(COWL)));
-    pil = blend(hood(0.2, 0.62), atCowl(PIL_X(COWL), cabinTop - PIL_DROP(COWL)));
+    pil = blend([bx * 0.72, byl + (top - byl) * 0.62 + 0.014 * smooth(FRONT, FRONT + 0.3, z)], atCowl(PIL_X(COWL), cabinTop - PIL_DROP(COWL)));
     mid = blend(hood(0.6, 0.97), [pil[0] * 0.5, top - (top - pil[1]) * 0.25]);
   }
   keys.push(rail, pil, mid, [0, top]);
   return keys;
 }
 
-/** 側面與車頭進氣口在某個高度（t：0 下緣 → 1 上緣）往內凹多深 */
-export function intakeDepth(z, t) {
-  const win = smooth(0.015, 0.045, t) * (1 - smooth(0.9, 0.93, t));
-  if (win <= 0) return 0;
-  let d = frontIntake(z);
-  const start = intakeStart(t);
-  if (z >= start - 0.006 && z <= INTAKE_END) d = Math.max(d, INTAKE_DEPTH * smooth(start - 0.006, start + 0.006, z) * (1 - smooth(INTAKE_END - 0.012, INTAKE_END, z)));
-  return d * win;
+/** 側面大進氣口往內凹多深 */
+export function intakeDepth(z, y) {
+  if (z < 0 || z > INTAKE_END) return 0;
+  const low = intakeLow(z);
+  const win = smooth(low + 0.001, low + 0.01, y) * (1 - smooth(SH(z) - 0.05, SH(z) - 0.036, y));
+  const start = intakeStart(y);
+  return INTAKE_DEPTH * win * smooth(start, start + 0.012, z) * (1 - smooth(INTAKE_END - 0.012, INTAKE_END, z));
 }
 
-/** 放樣細分後的每一點：算出它在車門高度上的位置 t，再看要不要往內推（進氣口） */
-function displaceIntake(z, x, y) {
-  const by = bottomY(z);
-  const lb = by > 0.17 ? by : 0.255;
-  const t = (y - lb) / Math.max(0.01, SH(z) - lb);
-  if (t <= 0 || t >= 1) return 0;
-  return intakeDepth(z, t);
-}
+const displaceIntake = (z, x, y) => intakeDepth(z, y);
 
 /** 車身表面上的一點與法線：u＝關鍵點索引（可以有小數） */
 export function surfacePoint(z, u, side = 1) {
@@ -198,10 +197,9 @@ function makeStations() {
   range(REAR - 0.1, REAR, 0.014);
   range(COWL - 0.03, COWL + 0.04, 0.008);
   range(HEADER - 0.04, HEADER + 0.04, 0.012);
-  range(0.23, 0.42, 0.006); // 進氣口斜的前緣
+  range(0.03, 0.48, 0.011); // 進氣口斜的前緣
   range(0.42, 0.7, 0.014); // 車窗後端尖角
   range(INTAKE_END - 0.03, INTAKE_END + 0.02, 0.006);
-  range(FRONT_INTAKE_END - 0.03, FRONT_INTAKE_END + 0.02, 0.006);
   range(UPPER_INTAKE[0] - 0.05, UPPER_INTAKE[0] + 0.05, 0.01);
   range(UPPER_INTAKE[1] - 0.07, UPPER_INTAKE[1] + 0.01, 0.01);
   for (const [axle, span] of [[FA, FRONT_ARCH_SPAN], [RA, REAR_ARCH_SPAN]]) {
@@ -224,7 +222,7 @@ function makeStations() {
   return out;
 }
 
-export const HEADLIGHT = [FRONT + 0.028, -2.03];
+export const HEADLIGHT = [FRONT + 0.05, -1.98];
 
 /**
  * 建立車身外殼。
@@ -235,7 +233,7 @@ export function buildShell(builder) {
   const all = makeStations();
   // 分三段放樣（共用交界的斷面）：引擎蓋上只有葉子板稜線是銳利的，車廂才有 A 柱、車頂邊的稜線
   const parts = [
-    { from: FRONT, to: COWL, normals: new Set([1, 2, 7, 10]) },
+    { from: FRONT, to: COWL, normals: new Set([1, 2, 7, 10, 12]) },
     { from: COWL, to: CABIN_END, normals: CREASE_ROWS },
     { from: CABIN_END, to: REAR, normals: new Set([1, 2, 7, 10, 12]) },
   ];
@@ -256,7 +254,7 @@ function loftShellPart(builder, stations, creaseStations, normalCreaseRows) {
     section: sectionKeys,
     creaseRows: CREASE_ROWS,
     normalCreaseRows,
-    sub: 3,
+    sub: 4,
     uvScale: 1,
     displace: displaceIntake,
     classify(cell) {
@@ -268,19 +266,17 @@ function loftShellPart(builder, stations, creaseStations, normalCreaseRows) {
       else if (band <= 6) {
         if (cell.dmax > 0.01) key = cell.dmin > 0.06 ? 'void' : 'satin'; // 進氣口：深處黑色、四周的牆霧黑
         else if (arch) key = 'satin';
-        else if (z > RA + 0.6 && y < 0.5) key = 'carbon'; // 後保桿下半部（碳纖維）
-      } else if (band <= 9) {
-        if (z > HEADLIGHT[0] && z < HEADLIGHT[1]) key = 'lampHousing';
-        else if (band >= 8 && z > UPPER_INTAKE[0] + 0.02 && z < UPPER_INTAKE[1] - 0.03) key = 'void';
+          } else if (band <= 9) {
+        if (band >= 8 && z > UPPER_INTAKE[0] + 0.02 && z < UPPER_INTAKE[1] - 0.03) key = 'void';
       } else if (band === 10) {
         if (z > COWL + 0.03 && z < WINDOW_END) key = 'glassSide';
       } else if (band === 11) {
-        if (z > COWL && z < CABIN_END) key = 'gloss'; // A 柱、車頂側邊、C 柱：亮黑
+        if (z > COWL && z < COWL + 0.018) key = 'satin'; // A 柱、車頂側邊、C 柱都是車身色
       } else {
         if (z > COWL && z < COWL + 0.018) key = 'satin'; // 擋風玻璃下面的黑色飾條
         else if (z > COWL + 0.018 && z < HEADER) key = 'glass';
         else if (z > ROOF_END && z < CABIN_END) key = 'glassDark';
-        else if (z > CABIN_END + 0.1 && z < 2.0) key = band === 12 ? 'void' : 'carbon'; // 引擎蓋板：百葉窗底下＋中間的碳纖維脊
+        else if (z > CABIN_END + 0.1 && z < 2.0) key = band === 12 ? 'void' : 'paint'; // 引擎蓋板：百葉窗底下是黑的，中間的脊是車身色
       }
       if (key === 'glass' || key === 'glassSide' || key === 'glassDark') return key;
       return [key, cabin && band >= 9 ? 'lining' : 'innerDark'];
@@ -348,69 +344,99 @@ function outlineOf(ring) {
   return [...ring.map(([x, y]) => [x, y]), ...ring.slice(1, -1).reverse().map(([x, y]) => [-x, y])];
 }
 
-/**
- * 車頭：上方封口、中間往下尖的鼻頭、兩側包住轉角的大進氣口（車身放樣時已經往內凹 11 公分）、
- * 進氣口中間斜的車身色導流片、主動空力的黑色襟翼、蜂巢網、深處的黑色牆、碳纖維前擾流
- */
-export function buildFront(builder, rings) {
-  const outline = outlineOf(rings[0]);
-  const capTop = clipY(outline, 0.405, 1);
-  if (capTop.length >= 3) builder.polygon('paint', capTop.map(([x, y]) => [x, y, FRONT]), [0, 0, -1]);
-  // 深處的黑色牆（擋住車身裡面）
-  const depth = 0.15;
-  const wv = W(FRONT + depth) - FRONT_INTAKE_DEPTH - 0.045;
-  builder.polygon('void', [[-wv, 0.165, FRONT + depth], [wv, 0.165, FRONT + depth], [wv, 0.41, FRONT + depth], [-wv, 0.41, FRONT + depth]], [0, 0, -1]);
+/** 俯視的弧度：車頭中間最尖、兩側往後掃；車尾兩側往前收 */
+export function sweep(x, y, z) {
+  const a = Math.abs(x) / 0.95;
+  if (z < -1.87) return 0.37 * a ** 1.4 * Math.min(1.15, (-1.87 - z) / (-1.87 - FRONT)) ** 1.2;
+  if (z > 1.86) return -0.2 * a * a * Math.min(1.15, (z - 1.86) / (REAR - 1.86)) ** 1.3;
+  return 0;
+}
+/** 全部零件做好之後呼叫一次 */
+export const sweepBody = (builder) => warpZ(builder, sweep);
 
+/** 車頭：尖的車鼻、橫跨整個車頭的大進氣口、車身色的下唇、碳纖維前擾流與兩側的小翼 */
+export function buildFront(builder, rings) {
+  const ex = edgeX(rings[0]);
+  const z = FRONT;
+  const cap = clipY([[0, 0], ...rings[0]], 0.42, 1);
   const m0 = builder.mark();
-  // 中間的鼻頭（車身色，往下收尖）
-  extrudeXY(builder, 'paint', [[0, 0.408], [0.29, 0.408], [0.235, 0.31], [0.13, 0.225], [0, 0.212]], FRONT - 0.006, depth - 0.004, 0.005);
-  // 鼻頭下方的小進氣口（黑色網）與下巴
-  builder.polygon('mesh', [[0, 0.165, FRONT + 0.035], [0.22, 0.165, FRONT + 0.035], [0.16, 0.214, FRONT + 0.035], [0, 0.21, FRONT + 0.035]], [0, 0, -1], { uvScale: 0.1 });
-  // 進氣口上緣的黑色飾條（頭燈下面）
-  extrudeXY(builder, 'gloss', [[0.29, 0.402], [W(FRONT) - 0.03, 0.402], [W(FRONT) - 0.034, 0.416], [0.29, 0.414]], FRONT - 0.004, 0.02, 0.002);
-  // 斜的導流片（車身色，把進氣口分成內外兩半）
-  extrudeXY(builder, 'paint', [[0.43, 0.405], [0.468, 0.405], [0.5, 0.17], [0.462, 0.17]], FRONT - 0.003, depth - 0.01, 0.004);
-  // 內側開口裡的主動空力襟翼（橫的黑色翼片）
-  for (const [y, tilt] of [[0.33, 0.25], [0.255, 0.18]]) {
-    const z = FRONT + 0.05;
-    builder.beam('gloss', [0.2 + (0.33 - y) * 0.6, y, z], [0.43 + (0.405 - y) * 0.12, y, z], 0.07, 0.01, [0, Math.cos(tilt), -Math.sin(tilt)]);
+  face(builder, 'paint', cap, z, -1);
+  // 車鼻：中間往下收尖
+  face(builder, 'paint', [[0, 0.42], [0.36, 0.42], [0.2, 0.345], [0, 0.325]], z, -1);
+  // 大進氣口
+  const e = ex(0.4);
+  recess(builder, [[0, 0.325], [0.2, 0.345], [0.36, 0.42], [e - 0.1, 0.42], [e - 0.15, 0.3], [0.6, 0.222], [0, 0.205]], z, -1, 0.13);
+  // 下唇＋外側的尖角（車身色）
+  face(builder, 'gloss', [[0, 0.205], [0.6, 0.222], [e - 0.15, 0.3], [e - 0.1, 0.165], [0, 0.155]], z, -1);
+  face(builder, 'paint', [[e - 0.15, 0.3], [e - 0.1, 0.42], [ex(0.42), 0.42], [ex(0.32), 0.32], [ex(0.2), 0.2], [ex(0.165), 0.165], [e - 0.1, 0.165]], z, -1);
+  // 外側轉角的直立黑色開縫
+  face(builder, 'void', [[e - 0.055, 0.385], [e - 0.035, 0.385], [e - 0.045, 0.2], [e - 0.075, 0.2]], z - 0.002, -1);
+  // 進氣口裡：斜的支柱、橫的導流片
+  extrudeXY(builder, 'gloss', [[0.42, 0.42], [0.46, 0.42], [0.53, 0.215], [0.49, 0.215]], z + 0.012, 0.09, 0.002);
+  for (const [xa, xb, yy] of [[0.02, 0.47, 0.268], [0.5, e - 0.14, 0.33]]) {
+    for (let k = 0; k < 6; k++) {
+      const xs = xa + ((xb - xa) * k) / 6;
+      builder.beam('gloss', [xs, yy, z + 0.045], [xs + (xb - xa) / 6, yy, z + 0.045], 0.07, 0.012, [0, 1, -0.2]);
+    }
   }
-  // 蜂巢網（在開口後面）
-  builder.polygon('mesh', [[0.2, 0.17, FRONT + 0.1], [0.7, 0.17, FRONT + 0.1], [0.7, 0.405, FRONT + 0.1], [0.27, 0.405, FRONT + 0.1]], [0, 0, -1], { uvScale: 0.12 });
-  // 外側開口裡的直的小鰭
-  for (const x of [0.56, 0.62]) extrudeXY(builder, 'satin', [[x, 0.19], [x + 0.006, 0.19], [x + 0.012, 0.39], [x + 0.006, 0.39]], FRONT + 0.03, 0.1, 0.001);
-  // 前擾流（碳纖維）：比車頭再往前伸，外側往上翹
-  extrudeXY(builder, 'carbon', [[0, 0.1], [0.74, 0.1], [0.86, 0.13], [0.85, 0.165], [0.7, 0.145], [0, 0.14]], FRONT - 0.07, 0.4, 0.003);
-  // 擾流下方的導流鰭
-  for (const x of [0.22, 0.46]) builder.box('carbon', x - 0.005, 0.075, FRONT - 0.05, x + 0.005, 0.1, FRONT + 0.28);
+  // 車鼻下緣一道黑色飾條（往兩側變成鬍鬚形）
+  for (const [a, b] of [[[0, 0.322], [0.2, 0.342]], [[0.2, 0.342], [0.36, 0.417]]]) builder.beam('gloss', [...a, z - 0.004], [...b, z - 0.004], 0.012, 0.012, [0, 0, -1]);
+  // 前擾流（碳纖維）
+  const lip = (x0, x1, y0, y1, z0, z1) => {
+    const n = 14;
+    for (let k = 0; k < n; k++) {
+      const a = x0 + ((x1 - x0) * k) / n;
+      const b = x0 + ((x1 - x0) * (k + 1)) / n;
+      builder.box('carbon', a, y0, z0, b, y1, z1, { skip: k ? ['left'] : null });
+    }
+  };
+  lip(0, 0.9, 0.115, 0.15, z - 0.045, z + 0.3);
+  extrudeZY(builder, 'carbon', [[z - 0.03, 0.12], [z + 0.3, 0.12], [z + 0.3, 0.26], [z + 0.14, 0.2]], 0.9, 0.012, 0.002);
   builder.mirrorSince(m0);
+  // 車鼻上緣兩道細長的進氣縫
+  const m1 = builder.mark();
+  for (let k = 0; k < 8; k++) {
+    const u = (q) => 12.05 + 1.25 * q;
+    const at = (q, dz) => { const p = surfacePoint(FRONT + 0.085 + 0.035 * q + dz, u(q)); return [p[0], p[1] + 0.003, p[2]]; };
+    builder.polygon('void', [at(k / 8, 0), at((k + 1) / 8, 0), at((k + 1) / 8, 0.022), at(k / 8, 0.022)], [0, 1, -0.3]);
+  }
+  builder.mirrorSince(m1);
 }
 
 /** 車尾：上方封口、整片蜂巢網（後面有黑色深處）、尾燈框、排氣管、擴散器、車牌 */
 export function buildRear(builder, rings) {
-  const outline = outlineOf(rings[1]);
-  const capTop = clipY(outline, 0.79, 2);
-  if (capTop.length >= 3) builder.polygon('paint', capTop.map(([x, y]) => [x, y, REAR]), [0, 0, 1]);
-  const open = clipY(outline, 0.29, 0.79);
-  builder.polygon('void', open.map(([x, y]) => [x * 0.98, y, REAR - 0.18]), [0, 0, 1]);
-  builder.polygon('mesh', open.map(([x, y]) => [x * 0.96, y, REAR - 0.045]), [0, 0, 1], { uvScale: 0.12 });
-
+  const ex = edgeX(rings[1]);
+  const z = REAR;
   const m0 = builder.mark();
-  const wr = W(REAR);
-  // 尾燈外框（車身色）：Y 字形尾燈裝在這裡
-  extrudeXY(builder, 'paint', [[0.5, 0.79], [wr + 0.004, 0.79], [wr + 0.004, 0.6], [0.9, 0.585], [0.7, 0.68], [0.55, 0.725]], REAR - 0.08, 0.08);
-  // 外側往下的側板（包住後輪後面）
-  extrudeXY(builder, 'paint', [[wr - 0.06, 0.6], [wr + 0.004, 0.6], [wr - 0.004, 0.3], [wr - 0.1, 0.3]], REAR - 0.12, 0.12);
-  // 中間的排氣管外框（碳纖維，六角形）
-  extrudeXY(builder, 'carbon', [[0, 0.55], [0.24, 0.55], [0.285, 0.633], [0.24, 0.716], [0, 0.716]], REAR - 0.1, 0.085);
+  // 上緣（車身色，像小鴨尾一樣蓋住尾燈）
+  face(builder, 'paint', clipY([[0, 0], ...rings[1]], 0.82, 2), z, 1);
+  // 尾燈：上緣下面一條往內凹的黑色燈槽
+  const e = ex(0.8);
+  recess(builder, [[0.3, 0.82], [e - 0.012, 0.82], [e - 0.03, 0.722], [0.37, 0.715]], z, 1, 0.045, { wall: 'gloss', back: 'lampHousing', behind: null });
+  face(builder, 'paint', [[0.37, 0.715], [e - 0.03, 0.722], [e - 0.1, 0.675], [0.42, 0.67]], z, 1);
+  // 尾燈下面的大開口
+  recess(builder, [[0.42, 0.67], [e - 0.1, 0.675], [e - 0.15, 0.48], [0.57, 0.435]], z, 1, 0.14);
+  // 中間往排氣管收的 V 字形面、外側往下的尖角（車身色）
+  face(builder, 'paint', [[0.3, 0.82], [0.37, 0.715], [0.42, 0.67], [0.57, 0.435], [0.55, 0.36], [0.42, 0.36], [0.31, 0.56]], z, 1);
+  face(builder, 'paint', [[0.57, 0.435], [e - 0.15, 0.48], [e - 0.1, 0.675], [e - 0.03, 0.722], [e - 0.012, 0.82], [ex(0.82), 0.82], [ex(0.7), 0.7], [ex(0.55), 0.55], [ex(0.41), 0.41], [0.8, 0.36], [0.55, 0.36]], z, 1);
+  // 中間的六角網（排氣管在這裡）
+  recess(builder, [[0, 0.82], [0.3, 0.82], [0.31, 0.56], [0.42, 0.36], [0, 0.36]], z, 1, 0.07);
   // 後擴散器（碳纖維）：從底盤往後往上翹，四片直立的導流鰭
   const dz0 = 1.72;
-  builder.polygon('carbon', [[0, 0.13, dz0], [0.82, 0.13, dz0], [0.86, 0.33, REAR + 0.02], [0, 0.33, REAR + 0.02]], [0, -1, -0.5]);
-  builder.polygon('carbon', [[0, 0.33, REAR + 0.02], [0.86, 0.33, REAR + 0.02], [0.86, 0.37, REAR - 0.02], [0, 0.37, REAR - 0.02]], [0, 0, 1]);
+  // 分成小段，才會跟著車尾的弧度
+  for (let k = 0; k < 12; k++) {
+    const [a, b] = [k / 12, (k + 1) / 12];
+    builder.polygon('carbon', [[a * 0.84, 0.13, dz0], [b * 0.84, 0.13, dz0], [b * 0.88, 0.33, REAR + 0.02], [a * 0.88, 0.33, REAR + 0.02]], [0, -1, -0.5]);
+    builder.polygon('carbon', [[a * 0.88, 0.33, REAR + 0.02], [b * 0.88, 0.33, REAR + 0.02], [b * 0.88, 0.375, REAR - 0.01], [a * 0.88, 0.375, REAR - 0.01]], [0, 0, 1]);
+  }
+  // 側面封板：擴散器到車身下緣
+  for (let k = 0; k < 6; k++) {
+    const at = (q, top) => [0.84 + (0.88 - 0.84) * q + 0.002, top ? 0.34 + 0.07 * q : 0.13 + (0.33 - 0.13) * q, dz0 + (REAR + 0.02 - dz0) * q];
+    builder.polygon('carbon', [at(k / 6, 0), at((k + 1) / 6, 0), at((k + 1) / 6, 1), at(k / 6, 1)], [1, 0, 0.1]);
+  }
   for (const x of [0.17, 0.39, 0.61, 0.8]) {
     extrudeZY(builder, 'carbon', [[dz0 + 0.1, 0.13], [REAR + 0.03, 0.335], [REAR + 0.03, 0.24], [dz0 + 0.32, 0.09]], x - 0.004, 0.008, 0.002);
   }
-  builder.box('carbon', 0.26, 0.37, REAR - 0.06, 0.9, 0.405, REAR + 0.004);
   builder.mirrorSince(m0);
 
   // 排氣管：兩支大口徑的管子在車尾中間偏上
@@ -418,7 +444,7 @@ export function buildRear(builder, rings) {
   const inner = new CylinderGeometry(0.057, 0.057, 0.16, 32, 1, true);
   const lip = new CylinderGeometry(0.074, 0.074, 0.014, 32, 1, true);
   _q.setFromAxisAngle(X_AXIS, Math.PI / 2);
-  for (const x of [-0.118, 0.118]) {
+  for (const x of [-0.165, 0.165]) {
     builder.place('titanium', pipe, [x, 0.633, REAR - 0.035], _q);
     builder.place('exhaustInner', inner, [x, 0.633, REAR - 0.035], _q, null, { flip: true });
     builder.place('titanium', lip, [x, 0.633, REAR + 0.038], _q);
@@ -439,9 +465,11 @@ export function buildRear(builder, rings) {
   lip.dispose();
 
   // 車牌（虛構號碼）：後擴散器上方
-  const pw = 0.34;
-  const ph = 0.15;
-  const py = 0.415;
+  // 中間網子上的橫向支撐
+  for (const s of [-1, 1]) builder.beam('gloss', [s * 0.02, 0.76, REAR - 0.055], [s * 0.29, 0.76, REAR - 0.055], 0.02, 0.014, [0, 0, 1]);
+  const pw = 0.32;
+  const ph = 0.14;
+  const py = 0.385;
   builder.box('satin', -pw / 2 - 0.012, py - 0.012, REAR - 0.03, pw / 2 + 0.012, py + ph + 0.012, REAR + 0.008);
   builder.polygon('plate', [[-pw / 2, py, REAR + 0.009], [pw / 2, py, REAR + 0.009], [pw / 2, py + ph, REAR + 0.009], [-pw / 2, py + ph, REAR + 0.009]], [0, 0, 1], {
     uvs: [[0, 0], [1, 0], [1, 1], [0, 1]],
@@ -450,6 +478,12 @@ export function buildRear(builder, rings) {
 
 /** 輪拱內襯、底盤、後尾翼、後照鏡、引擎蓋板百葉窗、雨刷 */
 export function buildDetails(builder) {
+  // ---- 輪拱裡面的隔板：不會從輪子旁邊看穿到另一側 ----
+  for (const s of [1, -1]) {
+    for (const [z0, z1, y1, y2] of [[FRONT + 0.4, -1, 0.44, 0.56], [0.95, REAR - 0.3, 0.8, 0.8]]) {
+      builder.polygon('wellLiner', [[s * 0.5, 0.14, z0], [s * 0.5, 0.14, z1], [s * 0.5, y2, z1], [s * 0.5, y1, z0]], [s, 0, 0]);
+    }
+  }
   // ---- 輪拱內襯：圍著輪胎上半部的黑色曲面（從輪胎那一側看）＋內側的牆 ----
   for (const [axle, cy, radius, inner, span] of [
     [FA, 0.33, 0.37, 0.56, FRONT_ARCH_SPAN],
@@ -488,25 +522,37 @@ export function buildDetails(builder) {
 
   // ---- 後尾翼（主動空力造型）：中間兩支支柱、翼片、端板 ----
   const m0 = builder.mark();
-  const wingZ = 2.06;
-  const wingY = 1.1;
-  const chord = 0.36;
-  const thick = 0.028;
-  const aoa = 0.1;
-  const foil = [[0, 0], [0.03, 0.012], [0.12, 0.024], [0.22, 0.026], [0.32, 0.014], [chord, 0.004], [chord, -0.004], [0.2, -0.008], [0.06, -0.006]];
-  const wing = foil.map(([c, t]) => [wingZ + c * Math.cos(aoa) + (t / 0.026) * thick * Math.sin(aoa), wingY + (t / 0.026) * thick * Math.cos(aoa) - c * Math.sin(aoa)]);
-  extrudeZY(builder, 'carbon', wing, 0, 0.86, 0.004);
-  // 端板
-  extrudeZY(builder, 'carbon', [[wingZ - 0.05, wingY - 0.1], [wingZ + 0.38, wingY - 0.15], [wingZ + 0.41, wingY + 0.035], [wingZ + 0.02, wingY + 0.05]], 0.86, 0.012, 0.003);
-  // 支柱（從引擎蓋板往上斜）
-  extrudeZY(builder, 'carbon', [[1.86, TOP(1.86) - 0.03], [1.98, TOP(1.98) - 0.03], [wingZ + 0.2, wingY - 0.01], [wingZ + 0.08, wingY - 0.005]], 0.33, 0.02, 0.003);
+  // 翼片中間平、兩端往下彎成小翼；兩支車身色的支柱從車尾往上往後斜
+  const foil = [[0, 0], [0.06, 0.013], [0.3, 0.022], [0.62, 0.02], [1, 0.004], [1, -0.003], [0.55, -0.004], [0.12, -0.008]];
+  const wingPath = [
+    [0, 1.165, 2.19, 0, 0.27], [0.3, 1.165, 2.19, 0, 0.27], [0.52, 1.172, 2.18, 0.06, 0.265], [0.66, 1.184, 2.215, 0.05, 0.255],
+    [0.75, 1.182, 2.225, -0.35, 0.25], [0.805, 1.152, 2.23, -0.95, 0.25], [0.83, 1.097, 2.23, -1.35, 0.245], [0.838, 1.03, 2.235, -1.5, 0.22],
+  ].map(([x, y, wz, a, chord]) => ({ p: [x, y, wz], up: [-Math.sin(a), Math.cos(a)], chord, tilt: 0.12 }));
+  foilSweep(builder, 'carbon', wingPath, foil);
+  extrudeZY(builder, 'paint', [[1.93, TOP(1.93) - 0.03], [2.2, TOP(2.2) - 0.03], [2.39, 1.152], [2.22, 1.168]], 0.2, 0.03, 0.006);
+  // ---- 側面大進氣口的邊框：前緣、下緣的亮黑飾條 ----
+  const trim = (pts) => {
+    for (let k = 0; k < pts.length - 1; k++) builder.beam('gloss', pts[k], pts[k + 1], 0.034, 0.012, [1, 0, 0]);
+  };
+  const skin = (z, y) => { // 車身側面（還沒往內凹）高度 y 的那一點
+    const keys = sectionKeys(z);
+    let u = 2;
+    while (u < 7 && evalSection(keys, CREASE_ROWS, u)[1] < y) u += 0.03;
+    return [evalSection(keys, CREASE_ROWS, u)[0] - 0.001, y, z];
+  };
+  const front = [];
+  for (let y = 0.31; y < SH(0.4) - 0.03; y += 0.03) front.push(skin(intakeStart(y), y));
+  trim(front);
+  const low = [];
+  for (let z = 0.06; z <= INTAKE_END; z += 0.05) low.push(skin(z, intakeLow(z)));
+  trim(low);
   // ---- 引擎蓋板上的百葉窗（每邊一排斜的葉片） ----
   for (let k = 0; k < 12; k++) {
     const z = CABIN_END + 0.16 + k * 0.1;
     if (z > 1.95) break;
-    const a = surfacePoint(z, 12.15);
-    const b = surfacePoint(z, 12.85);
-    builder.beam('satin', [a[0], a[1] + 0.004, z], [b[0], b[1] + 0.004, z], 0.01, 0.026, [0, 1, 0.9]);
+    const a = surfacePoint(z, 12.2);
+    const b = surfacePoint(z, 12.8);
+    builder.beam('paint', [a[0], a[1] + 0.002, z], [b[0], b[1] + 0.002, z], 0.052, 0.008, [0, 1, 0.22]);
   }
   // ---- 後照鏡：車門前端，鏡臂＋車身色的半個橢圓球外殼（前面圓、後面平的是鏡面）----
   const [hx, hy, hz] = MIRROR_HEAD;

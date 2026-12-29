@@ -18,6 +18,7 @@ import { slab, THICK } from './lowDecks.js';
 
 let TEX = 512; // 地表貼圖每格 512 × 512 像素（約 2 公尺一個像素；手機 256）
 let cfg = null;
+const loading = new Map(); // 正在做的格子：'i,j' → AbortController（玩家走遠了就不用下載了）
 
 self.onmessage = (event) => {
   const msg = event.data;
@@ -26,17 +27,22 @@ self.onmessage = (event) => {
     TEX = msg.texture ?? TEX;
     return;
   }
+  const key = `${msg.i},${msg.j}`;
+  if (msg.type === 'stop') loading.get(key)?.abort();
   if (msg.type === 'load') {
-    loadTile(msg.i, msg.j)
+    const stop = new AbortController();
+    loading.set(key, stop);
+    loadTile(msg.i, msg.j, stop.signal)
       .then(({ result, transfer }) => self.postMessage(result, transfer))
-      .catch((error) => self.postMessage({ type: 'error', i: msg.i, j: msg.j, error: String(error?.stack ?? error) }));
+      .catch((error) => self.postMessage({ type: 'error', i: msg.i, j: msg.j, stopped: stop.signal.aborted, offline: Boolean(error?.offline), error: String(error?.stack ?? error) }))
+      .finally(() => loading.get(key) === stop && loading.delete(key));
   }
 };
 
 // ---------------------------------------------------------------------------
 // 讀檔
-async function loadTile(i, j) {
-  return buildTile(parseTile(await fetchBytes(`${cfg.base}t/${i}_${j}.bin`), cfg.heightOffset));
+async function loadTile(i, j, signal) {
+  return buildTile(parseTile(await fetchBytes(`${cfg.base}t/${i}_${j}.bin`, { keep: true, signal }), cfg.heightOffset));
 }
 
 // ---------------------------------------------------------------------------

@@ -564,6 +564,9 @@ export class PlayerCar {
       if (other === car) continue;
       if (obbVsObb(o, other)) return false;
     }
+    // [送車] 不要停在玩家身上（在室內時是走進來的那個門口；開場還沒放好玩家時不用看）
+    const player = this.game.interiors && this.game.player ? this.game._worldPosition() : null;
+    if (player && Math.hypot(player.x - spot.x, player.z - spot.z) < car.radius + 1.2) return false;
     return true;
   }
 

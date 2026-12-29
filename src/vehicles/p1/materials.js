@@ -16,6 +16,7 @@ import {
   ShaderChunk,
   Vector2,
 } from 'three';
+import { useSleeve } from '../../player/hero/sleeve.js'; // [主角模型]
 
 /**
  * V8 油電超跑的材質與貼圖：全部用程式即時畫出來（不下載任何圖檔，貼圖都很小，最大 1024 x 128）。
@@ -408,7 +409,7 @@ function cabin(material, key) {
 
 // ---------------------------------------------------------------------------
 
-export const P1_PAINT = '#ff5a10'; // 火山橘（金屬漆）
+export const P1_PAINT = '#ff4304'; // 火山橘（金屬漆）
 export const P1_STITCH = '#ff6a1f'; // 內裝的橘色縫線
 export const P1_PLATE = 'HVR-0916'; // 虛構的車牌號碼
 
@@ -439,7 +440,7 @@ export function createP1Materials() {
   const paint = new MeshPhysicalMaterial({
     name: 'P1Paint',
     color: P1_PAINT,
-    metalness: 0.42,
+    metalness: 0.6,
     roughness: 0.3,
     clearcoat: 1,
     clearcoatRoughness: 0.03,
@@ -554,7 +555,7 @@ export function createP1Materials() {
     belt: cabin(new MeshStandardMaterial({ name: 'P1Belt', color: new Color('#d8541c').multiplyScalar(0.55), roughness: 0.85, metalness: 0, side: DoubleSide, ...inside }), 'belt'), // 橘色的賽車安全帶
     button: cabin(new MeshStandardMaterial({ name: 'P1Button', color: '#323438', roughness: 0.4, metalness: 0.2, ...inside }), 'button'),
     skin: cabin(new MeshStandardMaterial({ name: 'P1DriverSkin', color: new Color('#e2b48d').multiplyScalar(0.7), roughness: 0.7, envMapIntensity: 0.5, ...inside }), 'skin'),
-    sleeve: cabin(new MeshStandardMaterial({ name: 'P1DriverSleeve', color: new Color('#e8613c').multiplyScalar(0.7), roughness: 0.85, envMapIntensity: 0.5, ...inside }), 'sleeve'),
+    sleeve: useSleeve(cabin(new MeshStandardMaterial({ name: 'P1DriverSleeve', roughness: 0.85, envMapIntensity: 0.5, ...inside }), 'sleeve'), true),
     // 開關、按鍵上會亮的小燈
     glowWhite: new MeshBasicMaterial({ name: 'P1GlowWhite', color: '#e8eef5', toneMapped: false }),
     glowAmber: new MeshBasicMaterial({ name: 'P1GlowAmber', color: '#ffad2b', toneMapped: false }),

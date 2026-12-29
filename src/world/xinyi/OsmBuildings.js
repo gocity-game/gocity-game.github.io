@@ -1,3 +1,4 @@
+import { patchFacade } from '../../render/facade.js';
 import { Color, Group, MeshStandardMaterial, ShapeUtils, Vector2 } from 'three';
 import { GeometryBuilder } from '../../utils/GeometryBuilder.js';
 import { staticMesh } from '../../utils/meshes.js';
@@ -156,6 +157,7 @@ export function buildOsmBuildings(map, { textures, heightAt, collision, seed, ex
       metalness: METALNESS[style],
       vertexColors: true,
     });
+    patchFacade(m, style); // [畫面] 有深度的窗戶、看得到房間
     group.userData.windowMaterials.push(m);
     materials[style] = m;
     return m;
